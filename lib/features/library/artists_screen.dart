@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -18,7 +19,16 @@ class ArtistsScreen extends ConsumerWidget {
     final colors = context.pocketPodColors;
     final artistsAsync = ref.watch(artistsProvider);
     final songsAsync = ref.watch(songsProvider);
-    final playback = ref.watch(currentPlaybackStateProvider);
+    final activeArtist = ref.watch(
+      playbackStateProvider.select((asyncState) {
+        final track = asyncState.valueOrNull?.currentTrack;
+        if (track == null) return null;
+        return (
+          artist: track.artist.trim().toLowerCase(),
+          albumArtist: track.albumArtist?.trim().toLowerCase(),
+        );
+      }),
+    );
     final demoEnabled = ref.watch(
       settingsControllerProvider.select((s) => s.demoLibraryEnabled),
     );
@@ -34,7 +44,7 @@ class ArtistsScreen extends ConsumerWidget {
         onSettingsTap: () => context.push('/settings'),
         onSearchTap: () => context.push('/search'),
         showThemeToggle: true,
-        showNowPlaying: playback.hasTrack,
+        showNowPlaying: activeArtist != null,
         onNowPlayingTap: () => context.push('/now-playing'),
         bottomChild: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 2),
@@ -62,17 +72,15 @@ class ArtistsScreen extends ConsumerWidget {
             );
           }
 
-          final currentTrack = playback.currentTrack;
-
           return ListView.separated(
+            scrollCacheExtent: const ScrollCacheExtent.pixels(400),
             padding: const EdgeInsets.fromLTRB(14, 10, 14, 16),
             itemCount: items.length,
             separatorBuilder: (_, _) =>
                 const SizedBox(height: PocketPodSpacing.space8),
             itemBuilder: (context, index) {
               final artist = items[index];
-              final isSelected = currentTrack != null &&
-                  _isArtistPlaying(currentTrack, artist.name);
+              final isSelected = _isArtistPlaying(activeArtist, artist.name);
 
               return _ArtistRowCard(
                 artist: artist,
@@ -90,11 +98,13 @@ class ArtistsScreen extends ConsumerWidget {
     );
   }
 
-  static bool _isArtistPlaying(Track track, String artistName) {
+  static bool _isArtistPlaying(
+    ({String artist, String? albumArtist})? active,
+    String artistName,
+  ) {
+    if (active == null) return false;
     final target = artistName.trim().toLowerCase();
-    if (track.artist.trim().toLowerCase() == target) return true;
-    final albumArtist = track.albumArtist?.trim().toLowerCase();
-    return albumArtist != null && albumArtist == target;
+    return active.artist == target || active.albumArtist == target;
   }
 
   static String? _buildSummaryText(

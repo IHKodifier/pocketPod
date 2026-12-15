@@ -5,4 +5,5 @@ export 'equalizer.dart';
 export 'playback_state.dart';
 export 'playlist.dart';
 export 'track.dart';
+export 'track_tag_edit.dart';
 export 'watched_folder.dart';

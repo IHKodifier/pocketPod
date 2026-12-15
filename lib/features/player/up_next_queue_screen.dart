@@ -22,6 +22,22 @@ class UpNextQueueScreen extends ConsumerWidget {
     }
   }
 
+  void _openNowPlaying(BuildContext context) {
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      final matches = router.routerDelegate.currentConfiguration.matches;
+      final cameFromNowPlaying = matches.length >= 2 &&
+          matches[matches.length - 2].matchedLocation == '/now-playing';
+      if (cameFromNowPlaying && context.canPop()) {
+        context.pop();
+        return;
+      }
+      context.push('/now-playing');
+      return;
+    }
+    _handleBack(context);
+  }
+
   Future<void> _clearUpcoming(
     BuildContext context,
     WidgetRef ref,
@@ -150,7 +166,7 @@ class UpNextQueueScreen extends ConsumerWidget {
               child: _ActiveNowPlayingCard(
                 track: currentTrack,
                 playback: playback,
-                onTap: () => _handleBack(context),
+                onTap: () => _openNowPlaying(context),
                 onTogglePlayPause: () => audio.togglePlayPause(),
               ),
             ),
@@ -522,22 +538,23 @@ class _QueueBottomDock extends StatelessWidget {
                     onTap: canSave ? onSavePlaylist : null,
                   ),
                   const Spacer(),
-                  PocketPodChip.icon(
+                  PocketPodTransportButton(
                     icon: playback.isPlaying
                         ? Icons.pause_rounded
                         : Icons.play_arrow_rounded,
-                    primary: true,
+                    heroPrimary: true,
                     size: 40,
                     iconSize: 22,
                     tooltip: playback.isPlaying ? 'Pause' : 'Play',
                     onTap: playback.hasTrack ? onTogglePlayPause : null,
                   ),
                   const SizedBox(width: 8),
-                  PocketPodChip.icon(
+                  PocketPodTransportButton(
                     icon: Icons.skip_next_rounded,
                     immersive: true,
                     size: 40,
                     iconSize: 22,
+                    motion: TransportButtonMotion.skipNext,
                     tooltip: 'Next track',
                     onTap: playback.hasNext ? onSkipNext : null,
                   ),

@@ -247,6 +247,51 @@ class SqfliteLibraryRepository implements LibraryRepository {
   Future<void> upsertTracks(List<Track> tracks) =>
       upsertTracksWithYears(tracks);
 
+  @override
+  Future<Track> updateTrackMetadata(Track updatedTrack, {int? year}) async {
+    final db = await _db;
+    final values = <String, Object?>{
+      'title': updatedTrack.title,
+      'artist': updatedTrack.artist,
+      'album': updatedTrack.album,
+      'album_artist': updatedTrack.albumArtist,
+      'track_number': updatedTrack.trackNumber,
+      'disc_number': updatedTrack.discNumber,
+      'year': year,
+      if (updatedTrack.fileSizeBytes != null)
+        'file_size_bytes': updatedTrack.fileSizeBytes,
+    };
+
+    final affected = await db.update(
+      PocketPodDatabase.tableTracks,
+      values,
+      where: 'id = ?',
+      whereArgs: [updatedTrack.id],
+    );
+
+    if (affected == 0) {
+      throw StateError('Track not found in library: ${updatedTrack.id}');
+    }
+
+    final reloaded = await getTrackById(updatedTrack.id);
+    _notifyChanged();
+    return reloaded ?? updatedTrack;
+  }
+
+  /// Returns the persisted release year for [trackId], if recorded.
+  Future<int?> getTrackYear(String trackId) async {
+    final db = await _db;
+    final rows = await db.query(
+      PocketPodDatabase.tableTracks,
+      columns: ['year'],
+      where: 'id = ?',
+      whereArgs: [trackId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return rows.first['year'] as int?;
+  }
+
   /// Upserts [tracks] in a single transaction, optionally persisting album
   /// release [yearsByTrackId] for [AlbumSummary.year].
   ///

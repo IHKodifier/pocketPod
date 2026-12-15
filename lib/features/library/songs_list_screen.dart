@@ -1,6 +1,7 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -34,9 +35,15 @@ class _SongsListScreenState extends ConsumerState<SongsListScreen> {
   String? _activeLetter;
   bool _isScrubbingRail = false;
 
-  // Cached layout offsets computed during build for instant A–Z jumps & scroll sync.
+  // Cached layout offsets & grouped tracks so scroll/rail updates are O(1).
   Map<String, double> _sectionOffsets = const {};
   List<_SongSection> _currentSections = const [];
+  List<Track>? _cachedSourceTracks;
+  String? _cachedFilterQuery;
+  List<Track> _cachedSortedTracks = const [];
+  Duration _cachedTotalDuration = Duration.zero;
+  Set<String> _cachedActiveLetters = const {};
+  TextScaler? _cachedTextScaler;
 
   @override
   void initState() {
@@ -161,10 +168,34 @@ class _SongsListScreenState extends ConsumerState<SongsListScreen> {
     return '#';
   }
 
+  void _ensureTracksComputed(List<Track> allTracks) {
+    if (identical(allTracks, _cachedSourceTracks) &&
+        _filterQuery == _cachedFilterQuery) {
+      return;
+    }
+    final sorted = _filterAndSort(allTracks);
+    final totalDurationMs = sorted.fold<int>(
+      0,
+      (sum, t) => sum + t.durationMs,
+    );
+    final sections = _groupTracksByLetter(sorted);
+
+    _cachedSourceTracks = allTracks;
+    _cachedFilterQuery = _filterQuery;
+    _cachedSortedTracks = sorted;
+    _cachedTotalDuration = Duration(milliseconds: totalDurationMs);
+    _currentSections = sections;
+    _cachedActiveLetters = sections.map((s) => s.letter).toSet();
+    _cachedTextScaler = null;
+  }
+
   void _computeSectionOffsets(
     List<_SongSection> sections,
     TextScaler textScaler,
   ) {
+    if (_cachedTextScaler == textScaler) {
+      return;
+    }
     // Matches exact vertical geometry of each section in the ListView:
     // Top list padding = 8 dp
     // Section header (SectionLabel) = 20 dp
@@ -189,6 +220,7 @@ class _SongsListScreenState extends ConsumerState<SongsListScreen> {
 
     _currentSections = sections;
     _sectionOffsets = offsets;
+    _cachedTextScaler = textScaler;
   }
 
   void _openGlobalSearchWithQuery() {
@@ -200,18 +232,19 @@ class _SongsListScreenState extends ConsumerState<SongsListScreen> {
   Widget build(BuildContext context) {
     final colors = context.pocketPodColors;
     final songsAsync = ref.watch(songsProvider);
-    final playback = ref.watch(currentPlaybackStateProvider);
+    final currentTrackId = ref.watch(
+      playbackStateProvider.select(
+        (asyncState) => asyncState.valueOrNull?.currentTrack?.id,
+      ),
+    );
     final demoEnabled = ref.watch(
       settingsControllerProvider.select((s) => s.demoLibraryEnabled),
     );
 
     final allTracks = songsAsync.valueOrNull ?? const <Track>[];
-    final sortedTracks = _filterAndSort(allTracks);
-    final totalDurationMs = sortedTracks.fold<int>(
-      0,
-      (sum, t) => sum + t.durationMs,
-    );
-    final totalDuration = Duration(milliseconds: totalDurationMs);
+    _ensureTracksComputed(allTracks);
+    final sortedTracks = _cachedSortedTracks;
+    final totalDuration = _cachedTotalDuration;
 
     final String? titleBadge;
     final String? subtitle;
@@ -235,7 +268,7 @@ class _SongsListScreenState extends ConsumerState<SongsListScreen> {
         onSettingsTap: () => context.push('/settings'),
         onSearchTap: () => context.push('/search'),
         showThemeToggle: true,
-        showNowPlaying: playback.hasTrack,
+        showNowPlaying: currentTrackId != null,
         onNowPlayingTap: () => context.push('/now-playing'),
         trailingTitleWidget: PocketPodChip(
           label: 'Shuffle All',
@@ -361,17 +394,17 @@ class _SongsListScreenState extends ConsumerState<SongsListScreen> {
             );
           }
 
-          final sections = _groupTracksByLetter(sortedTracks);
+          final sections = _currentSections;
           _computeSectionOffsets(sections, MediaQuery.textScalerOf(context));
-          final activeLetters = sections.map((s) => s.letter).toSet();
+          final activeLetters = _cachedActiveLetters;
           final resolvedActiveLetter =
               _activeLetter ?? sections.first.letter;
-          final currentTrackId = playback.currentTrack?.id;
 
           return Stack(
             children: [
               ListView.builder(
                 controller: _scrollController,
+                scrollCacheExtent: const ScrollCacheExtent.pixels(400),
                 padding: const EdgeInsets.fromLTRB(14, 8, 36, 16),
                 itemCount: sections.length,
                 itemBuilder: (context, sectionIndex) {
@@ -563,44 +596,47 @@ class _AlphabetIndexRail extends StatelessWidget {
           },
           onVerticalDragEnd: (_) => onScrubStateChanged(false),
           onVerticalDragCancel: () => onScrubStateChanged(false),
-          child: ClipRRect(
-            borderRadius: radius,
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-              child: Container(
-                width: 22,
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                decoration: BoxDecoration(
-                  color: colors.azRailBg,
-                  borderRadius: radius,
-                  border: Border.all(color: colors.cardBorder, width: 1),
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: letters.map((letter) {
-                    final isActive = letter == activeLetter;
-                    final isAvailable = availableLetters.contains(letter);
-                    final color = isActive
-                        ? colors.accentText
-                        : isAvailable
-                            ? colors.azRailText
-                            : colors.azRailText.withValues(alpha: 0.42);
-                    return Expanded(
-                      child: Center(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            letter,
-                            style: PocketPodTypography.microTag(color: color)
-                                .copyWith(
-                              fontWeight:
-                                  isActive ? FontWeight.w800 : FontWeight.w700,
+          child: RepaintBoundary(
+            child: ClipRRect(
+              borderRadius: radius,
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                child: Container(
+                  width: 22,
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  decoration: BoxDecoration(
+                    color: colors.azRailBg,
+                    borderRadius: radius,
+                    border: Border.all(color: colors.cardBorder, width: 1),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: letters.map((letter) {
+                      final isActive = letter == activeLetter;
+                      final isAvailable = availableLetters.contains(letter);
+                      final color = isActive
+                          ? colors.accentText
+                          : isAvailable
+                              ? colors.azRailText
+                              : colors.azRailText.withValues(alpha: 0.42);
+                      return Expanded(
+                        child: Center(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              letter,
+                              style: PocketPodTypography.microTag(color: color)
+                                  .copyWith(
+                                fontWeight: isActive
+                                    ? FontWeight.w800
+                                    : FontWeight.w700,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    );
-                  }).toList(growable: false),
+                      );
+                    }).toList(growable: false),
+                  ),
                 ),
               ),
             ),

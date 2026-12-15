@@ -40,6 +40,10 @@ abstract interface class AudioController {
   Future<void> reorderQueue(int oldIndex, int newIndex);
   Future<void> clearQueue();
 
+  /// Refreshes metadata for any queued/active copy of [updatedTrack] without
+  /// interrupting playback.
+  Future<void> refreshTrackMetadata(Track updatedTrack);
+
   // Settings & 5-band hardware equalizer
   Future<void> applySettings(AppSettings settings);
   Future<void> setEqualizerEnabled(bool enabled);

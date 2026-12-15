@@ -77,6 +77,7 @@ abstract interface class LibraryRepository {
     bool includeDemo = true,
   });
   Future<void> upsertTracks(List<Track> tracks);
+  Future<Track> updateTrackMetadata(Track updatedTrack, {int? year});
   Future<void> deleteTracksByFolder(String folderId);
   Future<void> deleteDemoTracks();
   Future<void> incrementPlayCount(String trackId);

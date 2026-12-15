@@ -51,8 +51,12 @@ void main() {
           ),
           'Midnight Drive',
         );
+        await tester.pump();
         await tester.tap(find.widgetWithText(FilledButton, 'Create'));
-        await pumpUntilFound(tester, find.byType(PlaylistDetailScreen));
+        await pumpUntilFound(
+          tester,
+          find.text('No Songs in This Playlist Yet'),
+        );
 
         expect(find.byType(PlaylistDetailScreen), findsOneWidget);
         expect(find.text('Midnight Drive'), findsOneWidget);

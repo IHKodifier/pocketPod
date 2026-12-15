@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../data/scanner/tag_editor_service.dart';
 import '../contracts/contracts.dart';
 import '../models/models.dart';
 
@@ -31,6 +32,12 @@ final audioControllerProvider = Provider<AudioController>((ref) {
 final libraryScannerProvider = Provider<LibraryScanner>((ref) {
   throw UnimplementedError(
     'libraryScannerProvider must be overridden in ProviderScope.',
+  );
+});
+
+final tagEditorServiceProvider = Provider<TagEditorService>((ref) {
+  return TagEditorService(
+    repository: ref.watch(libraryRepositoryProvider),
   );
 });
 

@@ -431,13 +431,10 @@ class PocketPodAudioHandler extends BaseAudioHandler
 
     playbackState.add(
       PlaybackState(
-        controls: <MediaControl>[
-          MediaControl.skipToPrevious,
-          MediaControl.rewind,
-          if (playing) MediaControl.pause else MediaControl.play,
-          MediaControl.fastForward,
-          MediaControl.skipToNext,
-        ],
+        controls: buildLockScreenControls(
+          playing: playing,
+          seekStepSeconds: _seekStepSeconds,
+        ),
         systemActions: const <MediaAction>{
           MediaAction.seek,
           MediaAction.seekForward,
@@ -463,6 +460,52 @@ class PocketPodAudioHandler extends BaseAudioHandler
             : null,
       ),
     );
+  }
+
+  /// Builds the exact 5-button Android lock screen / notification transport
+  /// controls matching `NowPlayingScreen` 1:1 from left to right:
+  /// `[Previous, Seek back Ns, Play/Pause, Seek forward Ns, Next]`.
+  static List<MediaControl> buildLockScreenControls({
+    required bool playing,
+    required int seekStepSeconds,
+  }) {
+    final step = AppSettings.allowedSeekSteps.contains(seekStepSeconds)
+        ? seekStepSeconds
+        : 10;
+    return <MediaControl>[
+      const MediaControl(
+        androidIcon: 'drawable/ic_pp_skip_previous',
+        label: 'Previous',
+        action: MediaAction.skipToPrevious,
+      ),
+      MediaControl(
+        androidIcon: 'drawable/ic_pp_replay_$step',
+        label: 'Seek back ${step}s',
+        action: MediaAction.rewind,
+      ),
+      if (playing)
+        const MediaControl(
+          androidIcon: 'drawable/ic_pp_pause',
+          label: 'Pause',
+          action: MediaAction.pause,
+        )
+      else
+        const MediaControl(
+          androidIcon: 'drawable/ic_pp_play',
+          label: 'Play',
+          action: MediaAction.play,
+        ),
+      MediaControl(
+        androidIcon: 'drawable/ic_pp_forward_$step',
+        label: 'Seek forward ${step}s',
+        action: MediaAction.fastForward,
+      ),
+      const MediaControl(
+        androidIcon: 'drawable/ic_pp_skip_next',
+        label: 'Next',
+        action: MediaAction.skipToNext,
+      ),
+    ];
   }
 
   /// Replaces the entire playback queue with [tracks], mixing local files and
@@ -643,15 +686,50 @@ class PocketPodAudioHandler extends BaseAudioHandler
     _notifyStateChanged();
   }
 
+  /// Updates the configured seek step interval (`5`, `10`, `15`, or `30`s) and
+  /// immediately re-broadcasts [playbackState] so Android lock screen &
+  /// notification icons refresh live.
+  void updateSeekStepSeconds(int seconds) {
+    if (_disposed) return;
+    _seekStepSeconds = AppSettings.allowedSeekSteps.contains(seconds)
+        ? seconds
+        : 10;
+    _broadcastPlaybackState(_player.playbackEvent);
+    _notifyStateChanged();
+  }
+
+  /// Refreshes metadata for any queued/active copy of [updatedTrack] in place
+  /// without interrupting playback, updating the OS media notification item.
+  void refreshTrackMetadata(Track updatedTrack) {
+    if (_disposed || _tracks.isEmpty) return;
+
+    var changed = false;
+    for (var i = 0; i < _tracks.length; i++) {
+      if (_tracks[i].id == updatedTrack.id) {
+        _tracks[i] = updatedTrack;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+
+    queue.add(
+      List<MediaItem>.unmodifiable(_tracks.map(trackToMediaItem)),
+    );
+    _syncActiveMediaItem(_player.currentIndex);
+    _notifyStateChanged();
+  }
+
   /// Applies persisted/updated [AppSettings] to the audio engine without
   /// triggering a circular settings-save callback.
   Future<void> applySettings(AppSettings settings) async {
     if (_disposed) return;
 
-    _seekStepSeconds =
+    final nextStep =
         AppSettings.allowedSeekSteps.contains(settings.seekStepSeconds)
             ? settings.seekStepSeconds
             : 10;
+    final seekStepChanged = _seekStepSeconds != nextStep;
+    _seekStepSeconds = nextStep;
     _gaplessPlayback = settings.gaplessPlayback;
     _replayGainEnabled = settings.replayGainEnabled;
 
@@ -662,6 +740,9 @@ class PocketPodAudioHandler extends BaseAudioHandler
       bandGains: settings.eqBandGains,
       notifySettingsCallback: false,
     );
+    if (seekStepChanged) {
+      _broadcastPlaybackState(_player.playbackEvent);
+    }
     _notifyStateChanged();
   }
 

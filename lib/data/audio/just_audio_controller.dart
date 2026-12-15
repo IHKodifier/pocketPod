@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' show Color;
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart';
@@ -135,6 +136,8 @@ class JustAudioController implements AudioController {
             androidNotificationChannelName: 'PocketPod Playback',
             androidNotificationChannelDescription:
                 'Local audio playback controls for PocketPod',
+            androidNotificationIcon: 'drawable/ic_stat_pocketpod',
+            notificationColor: Color(0xFF058CF5),
             androidNotificationOngoing: true,
             androidStopForegroundOnPause: true,
             fastForwardInterval: Duration(seconds: 10),
@@ -493,6 +496,15 @@ class JustAudioController implements AudioController {
     final handler = await _requireHandler();
     if (handler == null) return;
     await handler.clearUpcomingTracks();
+    _syncAndEmitSnapshot();
+  }
+
+  @override
+  Future<void> refreshTrackMetadata(Track updatedTrack) async {
+    if (_disposed) return;
+    final handler = _handler;
+    if (handler == null) return;
+    handler.refreshTrackMetadata(updatedTrack);
     _syncAndEmitSnapshot();
   }
 

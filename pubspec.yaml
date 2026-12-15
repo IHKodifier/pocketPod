@@ -28,7 +28,7 @@ dependencies:
 
   # Local storage scanning, metadata & UI helpers
   file_picker: ">=8.1.7 <14.0.0"
-  permission_handler: ">=11.3.1 <14.0.0"
+  permission_handler: ^12.0.1
   audio_metadata_reader: ^1.4.0
   google_fonts: ">=6.2.1 <10.0.0"
   collection: ^1.19.1
@@ -45,3 +45,9 @@ flutter:
 
   assets:
     - assets/demo_audio/
+
+hooks:
+  user_defines:
+    sqlite3:
+      source: system
+      name_windows: winsqlite3

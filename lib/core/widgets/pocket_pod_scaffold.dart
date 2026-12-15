@@ -55,49 +55,86 @@ class PocketPodScaffold extends StatelessWidget {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              // Ambient radial mesh glow 1
-              IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: RadialGradient(
-                      center: primaryCenter,
-                      radius: primaryRadius,
-                      colors: [
-                        primaryGlow,
-                        primaryGlow.withValues(alpha: 0),
-                      ],
-                    ),
-                  ),
+              // Isolated ambient radial mesh backdrop so scrolling content
+              // never forces redundant radial gradient shader rasterization.
+              RepaintBoundary(
+                child: _AmbientMeshLayer(
+                  primaryCenter: primaryCenter,
+                  primaryRadius: primaryRadius,
+                  primaryGlow: primaryGlow,
+                  secondaryCenter: secondaryCenter,
+                  secondaryRadius: secondaryRadius,
+                  secondaryGlow: secondaryGlow,
                 ),
               ),
-              // Ambient radial mesh glow 2
-              IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: RadialGradient(
-                      center: secondaryCenter,
-                      radius: secondaryRadius,
-                      colors: [
-                        secondaryGlow,
-                        secondaryGlow.withValues(alpha: 0),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              // Main vertical layout
+              // Main vertical layout isolated from the static mesh backdrop.
               if (topBar != null)
                 Column(
                   children: [
-                    topBar!,
-                    Expanded(child: body),
+                    RepaintBoundary(child: topBar!),
+                    Expanded(child: RepaintBoundary(child: body)),
                   ],
                 )
               else
-                body,
+                RepaintBoundary(child: body),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _AmbientMeshLayer extends StatelessWidget {
+  const _AmbientMeshLayer({
+    required this.primaryCenter,
+    required this.primaryRadius,
+    required this.primaryGlow,
+    required this.secondaryCenter,
+    required this.secondaryRadius,
+    required this.secondaryGlow,
+  });
+
+  final Alignment primaryCenter;
+  final double primaryRadius;
+  final Color primaryGlow;
+  final Alignment secondaryCenter;
+  final double secondaryRadius;
+  final Color secondaryGlow;
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // Ambient radial mesh glow 1
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: RadialGradient(
+                center: primaryCenter,
+                radius: primaryRadius,
+                colors: [
+                  primaryGlow,
+                  primaryGlow.withValues(alpha: 0),
+                ],
+              ),
+            ),
+          ),
+          // Ambient radial mesh glow 2
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: RadialGradient(
+                center: secondaryCenter,
+                radius: secondaryRadius,
+                colors: [
+                  secondaryGlow,
+                  secondaryGlow.withValues(alpha: 0),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

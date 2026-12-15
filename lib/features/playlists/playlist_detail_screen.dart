@@ -1,16 +1,14 @@
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import '../../core/models/models.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/theme.dart';
 import '../../core/widgets/widgets.dart';
+import 'playlist_dialogs.dart';
 
 /// Playlist Detail drill-down screen supporting On-The-Go, Smart Lists
 /// (Top 25 Most Played, Recently Added), custom playlists, and `.m3u8` lists.
@@ -28,6 +26,20 @@ class PlaylistDetailScreen extends ConsumerStatefulWidget {
 }
 
 class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
+  List<Track>? _optimisticTracks;
+  int _pendingMutations = 0;
+  bool _autoOpenedAddSongs = false;
+
+  @override
+  void didUpdateWidget(covariant PlaylistDetailScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.playlistId != widget.playlistId) {
+      _optimisticTracks = null;
+      _pendingMutations = 0;
+      _autoOpenedAddSongs = false;
+    }
+  }
+
   void _handleBack(BuildContext context) {
     if (context.canPop()) {
       context.pop();
@@ -66,8 +78,9 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
 
     final name = await showDialog<String>(
       context: context,
-      builder: (_) => const _PlaylistDetailNameDialog(
+      builder: (_) => const PlaylistNameDialog(
         title: 'Save On-The-Go as Playlist',
+        subtitle: 'Create a permanent local playlist from your current On-The-Go tracks.',
         confirmLabel: 'Save',
       ),
     );
@@ -95,90 +108,67 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
     );
   }
 
-  Future<void> _clearPlaylist(Playlist playlist) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        final colors = dialogContext.pocketPodColors;
-        return AlertDialog(
-          title: Text('Clear ${playlist.name}?'),
-          content: const Text(
-            'Remove all songs from this playlist? Your audio files will remain in your library.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: colors.statusDanger,
-              ),
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Clear'),
-            ),
-          ],
-        );
-      },
+  Future<void> _clearPlaylist(Playlist playlist, int trackCount) async {
+    final confirmed = await showClearPlaylistConfirmDialog(
+      context,
+      playlist,
+      trackCountOverride: trackCount,
     );
+    if (!confirmed || !mounted) return;
 
-    if (confirmed != true || !mounted) return;
+    setState(() {
+      _optimisticTracks = const <Track>[];
+      _pendingMutations++;
+    });
 
-    await ref.read(libraryRepositoryProvider).clearPlaylist(playlist.id);
-    ref.read(libraryRevisionProvider.notifier).state++;
-
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Cleared "${playlist.name}"')),
-    );
+    try {
+      await ref.read(libraryRepositoryProvider).clearPlaylist(playlist.id);
+      ref.read(libraryRevisionProvider.notifier).state++;
+      await _awaitRefreshedTracks();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Cleared "${playlist.name}"')),
+      );
+    } finally {
+      _finishMutation();
+    }
   }
 
   Future<void> _renamePlaylist(Playlist playlist) async {
     final newName = await showDialog<String>(
       context: context,
-      builder: (_) => _PlaylistDetailNameDialog(
+      builder: (_) => PlaylistNameDialog(
         title: 'Rename Playlist',
         confirmLabel: 'Save',
         initialValue: playlist.name,
       ),
     );
 
-    if (newName == null || newName.isEmpty || newName == playlist.name) return;
+    if (newName == null ||
+        newName.isEmpty ||
+        newName == playlist.name ||
+        !mounted) {
+      return;
+    }
 
     await ref
         .read(libraryRepositoryProvider)
         .renamePlaylist(playlist.id, newName);
     ref.read(libraryRevisionProvider.notifier).state++;
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Renamed playlist to "$newName"')),
+    );
   }
 
-  Future<void> _deletePlaylist(Playlist playlist) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) {
-        final colors = dialogContext.pocketPodColors;
-        return AlertDialog(
-          title: const Text('Delete Playlist?'),
-          content: Text(
-            'Delete "${playlist.name}"? Your audio files on disk will not be affected.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: colors.statusDanger,
-              ),
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Delete'),
-            ),
-          ],
-        );
-      },
+  Future<void> _deletePlaylist(Playlist playlist, int trackCount) async {
+    final confirmed = await showDeletePlaylistConfirmDialog(
+      context,
+      playlist,
+      trackCountOverride: trackCount,
     );
-
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
 
     await ref.read(libraryRepositoryProvider).deletePlaylist(playlist.id);
     ref.read(libraryRevisionProvider.notifier).state++;
@@ -190,61 +180,12 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
     _handleBack(context);
   }
 
-  Future<void> _exportM3u8(Playlist playlist, List<Track> tracks) async {
-    if (tracks.isEmpty) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Add songs before exporting .m3u8.')),
-      );
-      return;
-    }
-
-    final buffer = StringBuffer()
-      ..writeln('#EXTM3U')
-      ..writeln('#PLAYLIST:${playlist.name.trim()}');
-
-    for (final track in tracks) {
-      final rawPath = track.filePath ?? track.assetPath;
-      if (rawPath == null || rawPath.trim().isEmpty) continue;
-      final durationSec = (track.durationMs / 1000).round();
-      final displayTitle = track.artist.trim().isNotEmpty
-          ? '${track.artist} - ${track.title}'
-          : track.title;
-      buffer
-        ..writeln('#EXTINF:$durationSec,$displayTitle')
-        ..writeln(rawPath.replaceAll('\\', '/'));
-    }
-
-    final sanitizedName = playlist.name
-        .trim()
-        .replaceAll(RegExp(r'[^a-zA-Z0-9_\- ]+'), '')
-        .replaceAll(RegExp(r'\s+'), '_');
-    final fileName =
-        '${sanitizedName.isEmpty ? 'pocketpod_playlist' : sanitizedName}.m3u8';
-
-    try {
-      final docsDir = await getApplicationDocumentsDirectory();
-      final exportDir = Directory(p.join(docsDir.path, 'PocketPod', 'Playlists'));
-      if (!await exportDir.exists()) {
-        await exportDir.create(recursive: true);
-      }
-      final exportFile = File(p.join(exportDir.path, fileName));
-      await exportFile.writeAsString(buffer.toString());
-
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Exported .m3u8 to ${exportFile.path}'),
-        ),
-      );
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Prepared $fileName (${tracks.length} tracks)'),
-        ),
-      );
-    }
+  Future<void> _exportM3u8(Playlist playlist, List<Track> tracks) {
+    return exportPlaylistToM3u8(
+      context: context,
+      playlist: playlist,
+      tracks: tracks,
+    );
   }
 
   Future<void> _showAddSongsModal(
@@ -255,14 +196,11 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
     if (!mounted) return;
 
     final existingIds = existingTracks.map((t) => t.id).toSet();
-    final selectedIds = await showModalBottomSheet<List<String>>(
+    final selectedIds = await showAddSongsPickerSheet(
       context: context,
-      isScrollControlled: true,
-      builder: (sheetContext) => _AddSongsPickerSheet(
-        playlistName: playlist.name,
-        allTracks: allTracks,
-        existingTrackIds: existingIds,
-      ),
+      playlistName: playlist.name,
+      allTracks: allTracks,
+      existingTrackIds: existingIds,
     );
 
     if (selectedIds == null || selectedIds.isEmpty || !mounted) return;
@@ -282,22 +220,91 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
     );
   }
 
-  Future<void> _removeTrack(Playlist playlist, Track track) async {
-    await ref
-        .read(libraryRepositoryProvider)
-        .removeTrackFromPlaylist(playlist.id, track.id);
-    ref.read(libraryRevisionProvider.notifier).state++;
+  Future<void> _removeTrack(
+    Playlist playlist,
+    Track track,
+    List<Track> currentTracks,
+  ) async {
+    final updated = currentTracks
+        .where((t) => t.id != track.id)
+        .toList(growable: false);
+
+    setState(() {
+      _optimisticTracks = updated;
+      _pendingMutations++;
+    });
+
+    try {
+      final repo = ref.read(libraryRepositoryProvider);
+      final revisionNotifier = ref.read(libraryRevisionProvider.notifier);
+      await repo.removeTrackFromPlaylist(playlist.id, track.id);
+      revisionNotifier.state++;
+      await _awaitRefreshedTracks();
+
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Removed "${track.title}" from ${playlist.name}'),
+          action: SnackBarAction(
+            label: 'Undo',
+            onPressed: () async {
+              await repo.addTrackToPlaylist(playlist.id, track.id);
+              revisionNotifier.state++;
+            },
+          ),
+        ),
+      );
+    } finally {
+      _finishMutation();
+    }
   }
 
   Future<void> _reorderTracks(
     Playlist playlist,
     int oldIndex,
     int newIndex,
+    List<Track> currentTracks,
   ) async {
-    await ref
-        .read(libraryRepositoryProvider)
-        .reorderPlaylistTracks(playlist.id, oldIndex, newIndex);
-    ref.read(libraryRevisionProvider.notifier).state++;
+    if (oldIndex < 0 || oldIndex >= currentTracks.length) return;
+    final clampedTarget = newIndex.clamp(0, currentTracks.length - 1);
+    if (oldIndex == clampedTarget) return;
+
+    final updated = List<Track>.from(currentTracks);
+    final moved = updated.removeAt(oldIndex);
+    updated.insert(clampedTarget, moved);
+
+    setState(() {
+      _optimisticTracks = updated;
+      _pendingMutations++;
+    });
+
+    try {
+      await ref
+          .read(libraryRepositoryProvider)
+          .reorderPlaylistTracks(playlist.id, oldIndex, clampedTarget);
+      ref.read(libraryRevisionProvider.notifier).state++;
+      await _awaitRefreshedTracks();
+    } finally {
+      _finishMutation();
+    }
+  }
+
+  Future<void> _awaitRefreshedTracks() async {
+    try {
+      await ref.read(playlistTracksProvider(widget.playlistId).future);
+    } catch (_) {
+      // Fall back to provider error handling in build().
+    }
+  }
+
+  void _finishMutation() {
+    if (!mounted) return;
+    _pendingMutations = math.max(0, _pendingMutations - 1);
+    if (_pendingMutations == 0 && _optimisticTracks != null) {
+      setState(() => _optimisticTracks = null);
+    }
   }
 
   String _formatAddedDate(int epochMs) {
@@ -339,26 +346,54 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
     return '${track.artist} · Added ${_formatAddedDate(track.dateAddedMs)}';
   }
 
+  List<String> _buildOccurrenceKeys(String playlistId, List<Track> tracks) {
+    final counts = <String, int>{};
+    return List<String>.generate(tracks.length, (i) {
+      final id = tracks[i].id;
+      final occ = counts[id] ?? 0;
+      counts[id] = occ + 1;
+      return '${playlistId}_${id}_$occ';
+    }, growable: false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.pocketPodColors;
     final playlistAsync = ref.watch(playlistByIdProvider(widget.playlistId));
     final tracksAsync = ref.watch(playlistTracksProvider(widget.playlistId));
-    final playback = ref.watch(currentPlaybackStateProvider);
+    final currentTrackId = ref.watch(
+      playbackStateProvider.select((s) => s.valueOrNull?.currentTrack?.id),
+    );
+    final hasActiveTrack = currentTrackId != null;
 
     final playlist = playlistAsync.valueOrNull;
-    final tracks = tracksAsync.valueOrNull ?? const <Track>[];
+    final loadedTracks = tracksAsync.valueOrNull ?? const <Track>[];
+    final tracks = _optimisticTracks ?? loadedTracks;
     final totalDurationMs = tracks.fold<int>(
       0,
       (sum, t) => sum + t.durationMs,
     );
+
+    // If opened via "Create & Add Songs", automatically present the picker once.
+    if (!_autoOpenedAddSongs &&
+        playlist != null &&
+        playlist.isEditable &&
+        tracksAsync.hasValue &&
+        ref.read(pendingAddSongsPlaylistIdProvider) == playlist.id) {
+      _autoOpenedAddSongs = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ref.read(pendingAddSongsPlaylistIdProvider.notifier).state = null;
+        _showAddSongsModal(playlist, tracks);
+      });
+    }
 
     return PocketPodScaffold(
       topBar: PocketPodTopBar(
         backLabel: 'Playlists',
         onBack: () => _handleBack(context),
         showThemeToggle: true,
-        showNowPlaying: playback.hasTrack,
+        showNowPlaying: hasActiveTrack,
         onNowPlayingTap: () => context.push('/now-playing'),
         bottomChild: playlist == null
             ? null
@@ -402,8 +437,9 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
               onAction: () =>
                   ref.invalidate(playlistTracksProvider(widget.playlistId)),
             ),
-            data: (loadedTracks) {
-              if (loadedTracks.isEmpty) {
+            data: (_) {
+              final displayedTracks = _optimisticTracks ?? loadedTracks;
+              if (displayedTracks.isEmpty) {
                 return _buildEmptyTracksState(
                   colors: colors,
                   playlist: loadedPlaylist,
@@ -413,11 +449,11 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
               if (loadedPlaylist.isSmart) {
                 return ListView.separated(
                   padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
-                  itemCount: loadedTracks.length,
+                  itemCount: displayedTracks.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 6),
                   itemBuilder: (context, index) {
-                    final track = loadedTracks[index];
-                    final isCurrent = playback.currentTrack?.id == track.id;
+                    final track = displayedTracks[index];
+                    final isCurrent = currentTrackId == track.id;
                     return TrackListTile(
                       track: track,
                       standaloneCard: true,
@@ -426,7 +462,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                       subtitle: _smartTrackSubtitle(loadedPlaylist.kind, track),
                       showQualityBadge: true,
                       onTap: () => _playTracks(
-                        loadedTracks,
+                        displayedTracks,
                         initialIndex: index,
                       ),
                     );
@@ -435,12 +471,21 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
               }
 
               // Editable lists (On-The-Go, custom, m3u8): drag-to-reorder & remove
+              final itemKeys = _buildOccurrenceKeys(
+                loadedPlaylist.id,
+                displayedTracks,
+              );
+
               return ReorderableListView.builder(
                 padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
                 buildDefaultDragHandles: false,
-                itemCount: loadedTracks.length,
-                onReorderItem: (oldIndex, newIndex) =>
-                    _reorderTracks(loadedPlaylist, oldIndex, newIndex),
+                itemCount: displayedTracks.length,
+                onReorderItem: (oldIndex, newIndex) => _reorderTracks(
+                  loadedPlaylist,
+                  oldIndex,
+                  newIndex,
+                  displayedTracks,
+                ),
                 proxyDecorator: (child, index, animation) {
                   return AnimatedBuilder(
                     animation: animation,
@@ -462,33 +507,46 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                   );
                 },
                 itemBuilder: (context, index) {
-                  final track = loadedTracks[index];
-                  final isCurrent = playback.currentTrack?.id == track.id;
+                  final track = displayedTracks[index];
+                  final isCurrent = currentTrackId == track.id;
+                  final uniqueKey = itemKeys[index];
 
                   return Padding(
-                    key: ValueKey('pl_${loadedPlaylist.id}_${track.id}_$index'),
+                    key: ValueKey('pl_item_$uniqueKey'),
                     padding: const EdgeInsets.only(bottom: 6),
                     child: Dismissible(
-                      key: ValueKey(
-                        'pl_dismiss_${loadedPlaylist.id}_${track.id}_$index',
-                      ),
+                      key: ValueKey('pl_dismiss_$uniqueKey'),
                       direction: DismissDirection.endToStart,
-                      onDismissed: (_) => _removeTrack(loadedPlaylist, track),
+                      onDismissed: (_) =>
+                          _removeTrack(loadedPlaylist, track, displayedTracks),
                       background: Container(
                         alignment: Alignment.centerRight,
                         padding: const EdgeInsets.symmetric(horizontal: 18),
                         decoration: BoxDecoration(
-                          color: colors.statusDanger.withValues(alpha: 0.16),
+                          color: colors.statusDanger.withValues(alpha: 0.14),
                           borderRadius:
                               BorderRadius.circular(PocketPodRadii.cardSm),
                           border: Border.all(
-                            color: colors.statusDanger.withValues(alpha: 0.32),
+                            color: colors.statusDanger.withValues(alpha: 0.30),
                           ),
                         ),
-                        child: Icon(
-                          Icons.delete_outline_rounded,
-                          color: colors.statusDanger,
-                          size: 20,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'Remove',
+                              style: PocketPodTypography.captionMeta(
+                                color: colors.statusDanger,
+                                weight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Icon(
+                              Icons.delete_outline_rounded,
+                              color: colors.statusDanger,
+                              size: 19,
+                            ),
+                          ],
                         ),
                       ),
                       child: TrackListTile(
@@ -497,15 +555,18 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                         leadingStyle: TrackLeadingStyle.artwork,
                         isPlaying: isCurrent,
                         onTap: () => _playTracks(
-                          loadedTracks,
+                          displayedTracks,
                           initialIndex: index,
                         ),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             IconButton(
-                              onPressed: () =>
-                                  _removeTrack(loadedPlaylist, track),
+                              onPressed: () => _removeTrack(
+                                loadedPlaylist,
+                                track,
+                                displayedTracks,
+                              ),
                               icon: Icon(
                                 Icons.close_rounded,
                                 size: 17,
@@ -560,6 +621,8 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
     final isOnTheGo = playlist.kind == PlaylistKind.onTheGo;
     final isCustomOrM3u8 = playlist.kind == PlaylistKind.custom ||
         playlist.kind == PlaylistKind.m3u8;
+    final isM3u8 = playlist.kind == PlaylistKind.m3u8;
+    final hasTracks = tracks.isNotEmpty;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(6, 2, 6, 2),
@@ -578,15 +641,28 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      _eyebrowForKind(playlist.kind),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: PocketPodTypography.captionMeta(
-                        color: colors.brandBlueStart,
-                        weight: FontWeight.w600,
-                        letterSpacing: 0.2,
-                      ),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            _eyebrowForKind(playlist.kind),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: PocketPodTypography.captionMeta(
+                              color: colors.brandBlueStart,
+                              weight: FontWeight.w600,
+                              letterSpacing: 0.2,
+                            ),
+                          ),
+                        ),
+                        if (isM3u8) ...[
+                          const SizedBox(width: 6),
+                          const QualityBadge(
+                            label: '.M3U8',
+                            style: QualityBadgeStyle.accent,
+                          ),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: 2),
                     Text(
@@ -599,7 +675,9 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      '${tracks.length} ${tracks.length == 1 ? 'Song' : 'Songs'} · ${DurationFormatter.formatSummary(totalDuration)}',
+                      tracks.isEmpty
+                          ? '0 Songs · Empty'
+                          : '${tracks.length} ${tracks.length == 1 ? 'Song' : 'Songs'} · ${DurationFormatter.formatSummary(totalDuration)}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: PocketPodTypography.captionMeta(
@@ -617,100 +695,107 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              PocketPodChip(
+              _buildActionChip(
                 label: 'Play',
                 leadingIcon: Icons.play_arrow_rounded,
                 primary: true,
-                height: 30,
-                horizontalPadding: 12,
-                iconSize: 16,
-                fontSize: 12,
-                onTap: tracks.isEmpty ? null : () => _playTracks(tracks),
+                enabled: hasTracks,
+                onTap: () => _playTracks(tracks),
               ),
-              PocketPodChip(
+              _buildActionChip(
                 label: 'Shuffle',
                 leadingIcon: Icons.shuffle_rounded,
-                height: 30,
-                horizontalPadding: 11,
-                iconSize: 15,
-                fontSize: 12,
-                onTap: tracks.isEmpty
-                    ? null
-                    : () => _playTracks(tracks, shuffle: true),
+                enabled: hasTracks,
+                onTap: () => _playTracks(tracks, shuffle: true),
               ),
               if (isOnTheGo) ...[
-                PocketPodChip(
+                _buildActionChip(
                   label: 'Add Songs',
                   leadingIcon: Icons.add_rounded,
-                  height: 30,
-                  horizontalPadding: 11,
-                  iconSize: 15,
-                  fontSize: 12,
+                  enabled: true,
                   onTap: () => _showAddSongsModal(playlist, tracks),
                 ),
-                PocketPodChip(
+                _buildActionChip(
                   label: 'Save as Playlist',
                   leadingIcon: Icons.playlist_add_rounded,
-                  height: 30,
-                  horizontalPadding: 11,
-                  iconSize: 15,
-                  fontSize: 12,
-                  onTap: tracks.isEmpty
-                      ? null
-                      : () => _saveOnTheGoAsPlaylist(tracks),
+                  enabled: hasTracks,
+                  onTap: () => _saveOnTheGoAsPlaylist(tracks),
                 ),
-                PocketPodChip(
-                  label: 'Clear',
-                  leadingIcon: Icons.clear_all_rounded,
-                  height: 30,
-                  horizontalPadding: 11,
-                  iconSize: 15,
-                  fontSize: 12,
-                  onTap: tracks.isEmpty ? null : () => _clearPlaylist(playlist),
-                ),
-              ] else if (isCustomOrM3u8) ...[
-                PocketPodChip(
-                  label: 'Add Songs',
-                  leadingIcon: Icons.add_rounded,
-                  height: 30,
-                  horizontalPadding: 11,
-                  iconSize: 15,
-                  fontSize: 12,
-                  onTap: () => _showAddSongsModal(playlist, tracks),
-                ),
-                PocketPodChip(
+                _buildActionChip(
                   label: 'Export .m3u8',
                   leadingIcon: Icons.ios_share_rounded,
-                  height: 30,
-                  horizontalPadding: 11,
                   iconSize: 14,
-                  fontSize: 12,
-                  onTap: tracks.isEmpty
-                      ? null
-                      : () => _exportM3u8(playlist, tracks),
+                  enabled: hasTracks,
+                  onTap: () => _exportM3u8(playlist, tracks),
                 ),
-                PocketPodChip(
+                _DestructiveActionChip(
+                  label: 'Clear',
+                  icon: Icons.clear_all_rounded,
+                  enabled: hasTracks,
+                  onTap: () => _clearPlaylist(playlist, tracks.length),
+                ),
+              ] else if (isCustomOrM3u8) ...[
+                _buildActionChip(
+                  label: 'Add Songs',
+                  leadingIcon: Icons.add_rounded,
+                  enabled: true,
+                  onTap: () => _showAddSongsModal(playlist, tracks),
+                ),
+                _buildActionChip(
                   label: 'Rename',
                   leadingIcon: Icons.edit_outlined,
-                  height: 30,
-                  horizontalPadding: 11,
                   iconSize: 14,
-                  fontSize: 12,
+                  enabled: true,
                   onTap: () => _renamePlaylist(playlist),
                 ),
-                PocketPodChip(
-                  label: 'Delete',
-                  leadingIcon: Icons.delete_outline_rounded,
-                  height: 30,
-                  horizontalPadding: 11,
+                _buildActionChip(
+                  label: 'Export .m3u8',
+                  leadingIcon: Icons.ios_share_rounded,
                   iconSize: 14,
-                  fontSize: 12,
-                  onTap: () => _deletePlaylist(playlist),
+                  enabled: hasTracks,
+                  onTap: () => _exportM3u8(playlist, tracks),
+                ),
+                _DestructiveActionChip(
+                  label: 'Delete Playlist',
+                  icon: Icons.delete_outline_rounded,
+                  enabled: true,
+                  onTap: () => _deletePlaylist(playlist, tracks.length),
+                ),
+              ] else ...[
+                _buildActionChip(
+                  label: 'Export .m3u8',
+                  leadingIcon: Icons.ios_share_rounded,
+                  iconSize: 14,
+                  enabled: hasTracks,
+                  onTap: () => _exportM3u8(playlist, tracks),
                 ),
               ],
             ],
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildActionChip({
+    required String label,
+    required IconData leadingIcon,
+    required bool enabled,
+    required VoidCallback onTap,
+    bool primary = false,
+    double iconSize = 15,
+  }) {
+    return Opacity(
+      opacity: enabled ? 1.0 : 0.45,
+      child: PocketPodChip(
+        label: label,
+        leadingIcon: leadingIcon,
+        primary: primary,
+        height: 30,
+        horizontalPadding: primary ? 12 : 11,
+        iconSize: primary ? 16 : iconSize,
+        fontSize: 12,
+        onTap: enabled ? onTap : null,
       ),
     );
   }
@@ -756,6 +841,7 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
                 decoration: BoxDecoration(
                   gradient: kPocketPodBlueGradient,
                   borderRadius: BorderRadius.circular(PocketPodRadii.card),
+                  boxShadow: PocketPodShadows.appleBluePill,
                 ),
                 child: const Icon(
                   Icons.queue_music_rounded,
@@ -848,6 +934,90 @@ class _PlaylistDetailScreenState extends ConsumerState<PlaylistDetailScreen> {
   }
 }
 
+class _DestructiveActionChip extends StatefulWidget {
+  const _DestructiveActionChip({
+    required this.label,
+    required this.icon,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final bool enabled;
+  final VoidCallback onTap;
+
+  @override
+  State<_DestructiveActionChip> createState() => _DestructiveActionChipState();
+}
+
+class _DestructiveActionChipState extends State<_DestructiveActionChip> {
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.pocketPodColors;
+    final danger = colors.statusDanger;
+
+    return Opacity(
+      opacity: widget.enabled ? 1.0 : 0.45,
+      child: AnimatedScale(
+        scale: _pressed ? 0.96 : 1.0,
+        duration: PocketPodMotion.chipPress,
+        curve: PocketPodMotion.pressCurve,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: danger.withValues(alpha: colors.isDark ? 0.16 : 0.10),
+            borderRadius: BorderRadius.circular(PocketPodRadii.full),
+            border: Border.all(
+              color: danger.withValues(alpha: colors.isDark ? 0.34 : 0.24),
+              width: 0.9,
+            ),
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            borderRadius: BorderRadius.circular(PocketPodRadii.full),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: widget.enabled ? widget.onTap : null,
+              onHighlightChanged: (v) {
+                if (_pressed != v) setState(() => _pressed = v);
+              },
+              borderRadius: BorderRadius.circular(PocketPodRadii.full),
+              child: Container(
+                height: 30,
+                padding: const EdgeInsets.symmetric(horizontal: 11),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(widget.icon, size: 14, color: danger),
+                    const SizedBox(width: 4),
+                    Text(
+                      widget.label,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: PocketPodTypography.fontFamily,
+                        fontFamilyFallback:
+                            PocketPodTypography.fontFamilyFallback,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        height: 1.15,
+                        color: danger,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _PlaylistArtworkTile extends StatelessWidget {
   const _PlaylistArtworkTile({
     required this.playlist,
@@ -856,26 +1026,6 @@ class _PlaylistArtworkTile extends StatelessWidget {
 
   final Playlist playlist;
   final List<Track> tracks;
-
-  IconData _iconForKind(PlaylistKind kind) {
-    return switch (kind) {
-      PlaylistKind.onTheGo => Icons.queue_music_rounded,
-      PlaylistKind.smartMostPlayed => Icons.star_rounded,
-      PlaylistKind.smartRecentlyAdded => Icons.schedule_rounded,
-      PlaylistKind.m3u8 => Icons.sd_card_outlined,
-      PlaylistKind.custom => Icons.queue_music_rounded,
-    };
-  }
-
-  LinearGradient _gradientForKind(PlaylistKind kind, String name) {
-    return switch (kind) {
-      PlaylistKind.onTheGo => kPocketPodBlueGradient,
-      PlaylistKind.smartMostPlayed => PocketPodSwatches.appleBlue,
-      PlaylistKind.smartRecentlyAdded => PocketPodSwatches.steelBlue,
-      PlaylistKind.m3u8 => PocketPodSwatches.deepSlate,
-      PlaylistKind.custom => PocketPodSwatches.forKey(name),
-    };
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -928,235 +1078,16 @@ class _PlaylistArtworkTile extends StatelessWidget {
       width: 84,
       height: 84,
       decoration: BoxDecoration(
-        gradient: _gradientForKind(playlist.kind, playlist.name),
+        gradient: PlaylistVisuals.gradientForKind(playlist.kind, playlist.name),
         borderRadius: BorderRadius.circular(PocketPodRadii.card),
         border: Border.all(color: PocketPodPalette.whiteGlass24, width: 1),
         boxShadow: PocketPodShadows.appleBluePill,
       ),
       child: Icon(
-        _iconForKind(playlist.kind),
+        PlaylistVisuals.iconForKind(playlist.kind, playlist.name),
         size: 34,
         color: PocketPodPalette.pureWhite,
       ),
-    );
-  }
-}
-
-class _AddSongsPickerSheet extends StatefulWidget {
-  const _AddSongsPickerSheet({
-    required this.playlistName,
-    required this.allTracks,
-    required this.existingTrackIds,
-  });
-
-  final String playlistName;
-  final List<Track> allTracks;
-  final Set<String> existingTrackIds;
-
-  @override
-  State<_AddSongsPickerSheet> createState() => _AddSongsPickerSheetState();
-}
-
-class _AddSongsPickerSheetState extends State<_AddSongsPickerSheet> {
-  final TextEditingController _searchController = TextEditingController();
-  final Set<String> _selectedIds = <String>{};
-  String _query = '';
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = context.pocketPodColors;
-    final trimmed = _query.trim().toLowerCase();
-    final filtered = trimmed.isEmpty
-        ? widget.allTracks
-        : widget.allTracks
-            .where(
-              (t) =>
-                  t.title.toLowerCase().contains(trimmed) ||
-                  t.artist.toLowerCase().contains(trimmed) ||
-                  t.album.toLowerCase().contains(trimmed),
-            )
-            .toList(growable: false);
-
-    return SafeArea(
-      top: false,
-      child: SizedBox(
-        height: MediaQuery.sizeOf(context).height * 0.78,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Add Songs',
-                          style: PocketPodTypography.cardTitleLarge(
-                            color: colors.textPrimary,
-                            weight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'Select tracks for ${widget.playlistName}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: PocketPodTypography.captionMeta(
-                            color: colors.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  PocketPodChip(
-                    label: _selectedIds.isEmpty
-                        ? 'Done'
-                        : 'Add (${_selectedIds.length})',
-                    primary: _selectedIds.isNotEmpty,
-                    height: 32,
-                    horizontalPadding: 14,
-                    onTap: () => Navigator.of(context).pop(
-                      _selectedIds.toList(growable: false),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              SearchInputPill(
-                controller: _searchController,
-                hintText: 'Search local songs...',
-                onChanged: (value) => setState(() => _query = value),
-              ),
-              const SizedBox(height: 12),
-              Expanded(
-                child: filtered.isEmpty
-                    ? Center(
-                        child: Text(
-                          widget.allTracks.isEmpty
-                              ? 'No indexed songs in your library.'
-                              : 'No songs match "$_query".',
-                          style: PocketPodTypography.captionMeta(
-                            color: colors.textSecondary,
-                          ),
-                        ),
-                      )
-                    : ListView.separated(
-                        itemCount: filtered.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 6),
-                        itemBuilder: (context, index) {
-                          final track = filtered[index];
-                          final isSelected = _selectedIds.contains(track.id);
-                          final alreadyInPlaylist =
-                              widget.existingTrackIds.contains(track.id);
-
-                          return TrackListTile(
-                            track: track,
-                            standaloneCard: true,
-                            isSelected: isSelected,
-                            leadingStyle: TrackLeadingStyle.artwork,
-                            subtitle: alreadyInPlaylist
-                                ? '${track.artist} · Already in playlist'
-                                : '${track.artist} · ${track.album}',
-                            onTap: () {
-                              setState(() {
-                                if (isSelected) {
-                                  _selectedIds.remove(track.id);
-                                } else {
-                                  _selectedIds.add(track.id);
-                                }
-                              });
-                            },
-                            trailing: Icon(
-                              isSelected
-                                  ? Icons.check_circle_rounded
-                                  : Icons.radio_button_unchecked_rounded,
-                              size: 20,
-                              color: isSelected
-                                  ? PocketPodPalette.pureWhite
-                                  : colors.textSecondary,
-                            ),
-                          );
-                        },
-                      ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PlaylistDetailNameDialog extends StatefulWidget {
-  const _PlaylistDetailNameDialog({
-    required this.title,
-    required this.confirmLabel,
-    this.initialValue = '',
-  });
-
-  final String title;
-  final String confirmLabel;
-  final String initialValue;
-
-  @override
-  State<_PlaylistDetailNameDialog> createState() =>
-      _PlaylistDetailNameDialogState();
-}
-
-class _PlaylistDetailNameDialogState extends State<_PlaylistDetailNameDialog> {
-  late final TextEditingController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController(text: widget.initialValue);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final trimmed = _controller.text.trim();
-    if (trimmed.isNotEmpty) {
-      Navigator.of(context).pop(trimmed);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.title),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        textCapitalization: TextCapitalization.words,
-        decoration: const InputDecoration(
-          hintText: 'Playlist name',
-        ),
-        onSubmitted: (_) => _submit(),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _submit,
-          child: Text(widget.confirmLabel),
-        ),
-      ],
     );
   }
 }

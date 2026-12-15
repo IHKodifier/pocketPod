@@ -6,6 +6,7 @@ import '../../core/models/models.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/theme.dart';
 import '../../core/widgets/widgets.dart';
+import 'tag_editor_sheet.dart';
 
 /// Displays a subtle floating confirmation snackbar using PocketPod styling.
 void showPocketPodFeedback(BuildContext context, String message) {
@@ -416,6 +417,12 @@ class _TrackActionSheet extends StatelessWidget {
     showAddToPlaylistSheet(parentContext, ref, track);
   }
 
+  void _openTagEditor(BuildContext sheetContext) {
+    Navigator.of(sheetContext).pop();
+    if (!parentContext.mounted) return;
+    showTagEditorSheet(parentContext, ref, track);
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.pocketPodColors;
@@ -515,6 +522,15 @@ class _TrackActionSheet extends StatelessWidget {
                   label: 'Add to Playlist',
                   trailingChevron: true,
                   onTap: () => _openAddToPlaylist(context),
+                ),
+                _SheetActionRow(
+                  icon: Icons.edit_note_rounded,
+                  label: 'Edit ID3 Tags',
+                  subtitle: track.isDemo
+                      ? 'Update PocketPod library metadata'
+                      : 'Edit audio file & library metadata',
+                  trailingChevron: true,
+                  onTap: () => _openTagEditor(context),
                 ),
               ],
             ),

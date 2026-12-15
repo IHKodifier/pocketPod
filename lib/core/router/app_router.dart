@@ -7,7 +7,6 @@ import '../../features/player/player.dart';
 import '../../features/playlists/playlists.dart';
 import '../../features/search/search.dart';
 import '../../features/settings/settings.dart';
-import '../models/models.dart';
 import '../providers/app_providers.dart';
 import '../theme/theme.dart';
 import '../widgets/widgets.dart';
@@ -141,7 +140,7 @@ GoRouter createPocketPodRouter({
       GoRoute(
         path: '/search',
         parentNavigatorKey: rootNavigatorKey,
-        builder: (context, state) => const _PocketPodSearchShell(
+        builder: (context, state) => const _PocketPodMiniPlayerShell(
           child: SearchResultsScreen(),
         ),
       ),
@@ -172,30 +171,36 @@ GoRouter createPocketPodRouter({
         ),
       ),
 
-      // Up Next Queue
+      // Up Next Queue (already renders its own Active Now Playing card & dock)
       GoRoute(
         path: '/queue',
         parentNavigatorKey: rootNavigatorKey,
         builder: (context, state) => const UpNextQueueScreen(),
       ),
 
-      // 5-Band Hardware Equalizer
+      // 5-Band Hardware Equalizer (with persistent Mini-Player when active)
       GoRoute(
         path: '/equalizer',
         parentNavigatorKey: rootNavigatorKey,
-        builder: (context, state) => const EqualizerScreen(),
+        builder: (context, state) => const _PocketPodMiniPlayerShell(
+          child: EqualizerScreen(),
+        ),
       ),
 
-      // Settings Hub & Watched Folders
+      // Settings Hub & Watched Folders (with persistent Mini-Player when active)
       GoRoute(
         path: '/settings',
         parentNavigatorKey: rootNavigatorKey,
-        builder: (context, state) => const SettingsHubScreen(),
+        builder: (context, state) => const _PocketPodMiniPlayerShell(
+          child: SettingsHubScreen(),
+        ),
         routes: [
           GoRoute(
             path: 'folders',
             parentNavigatorKey: rootNavigatorKey,
-            builder: (context, state) => const WatchedFoldersScreen(),
+            builder: (context, state) => const _PocketPodMiniPlayerShell(
+              child: WatchedFoldersScreen(),
+            ),
           ),
         ],
       ),
@@ -220,14 +225,16 @@ class _PocketPodShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = context.pocketPodColors;
-    final playback = ref.watch(currentPlaybackStateProvider);
+    final hasTrack = ref.watch(
+      currentPlaybackStateProvider.select((s) => s.hasTrack),
+    );
 
     return Scaffold(
       backgroundColor: colors.canvas,
       body: Column(
         children: [
           Expanded(child: navigationShell),
-          if (playback.hasTrack) _ConnectedMiniPlayer(playback: playback),
+          if (hasTrack) const _ConnectedMiniPlayer(),
         ],
       ),
       bottomNavigationBar: PocketPodBottomNav(
@@ -258,14 +265,16 @@ class _PocketPodDetailShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = context.pocketPodColors;
-    final playback = ref.watch(currentPlaybackStateProvider);
+    final hasTrack = ref.watch(
+      currentPlaybackStateProvider.select((s) => s.hasTrack),
+    );
 
     return Scaffold(
       backgroundColor: colors.canvas,
       body: Column(
         children: [
           Expanded(child: child),
-          if (playback.hasTrack) _ConnectedMiniPlayer(playback: playback),
+          if (hasTrack) const _ConnectedMiniPlayer(),
         ],
       ),
       bottomNavigationBar: PocketPodBottomNav(
@@ -278,17 +287,21 @@ class _PocketPodDetailShell extends ConsumerWidget {
   }
 }
 
-/// Wrapper for [SearchResultsScreen] keeping [MiniPlayerBar] accessible when
-/// the soft keyboard is closed.
-class _PocketPodSearchShell extends ConsumerWidget {
-  const _PocketPodSearchShell({required this.child});
+/// Persistent shell for utility screens (`SearchResultsScreen`,
+/// `SettingsHubScreen`, `WatchedFoldersScreen`, `EqualizerScreen`) keeping the
+/// compact floating [MiniPlayerBar] accessible at the bottom whenever a track
+/// is loaded and the soft keyboard is closed.
+class _PocketPodMiniPlayerShell extends ConsumerWidget {
+  const _PocketPodMiniPlayerShell({required this.child});
 
   final Widget child;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = context.pocketPodColors;
-    final playback = ref.watch(currentPlaybackStateProvider);
+    final hasTrack = ref.watch(
+      currentPlaybackStateProvider.select((s) => s.hasTrack),
+    );
     final keyboardHidden = MediaQuery.viewInsetsOf(context).bottom == 0;
 
     return Scaffold(
@@ -296,10 +309,10 @@ class _PocketPodSearchShell extends ConsumerWidget {
       body: Column(
         children: [
           Expanded(child: child),
-          if (playback.hasTrack && keyboardHidden)
-            SafeArea(
+          if (hasTrack && keyboardHidden)
+            const SafeArea(
               top: false,
-              child: _ConnectedMiniPlayer(playback: playback),
+              child: _ConnectedMiniPlayer(),
             ),
         ],
       ),
@@ -308,17 +321,29 @@ class _PocketPodSearchShell extends ConsumerWidget {
 }
 
 class _ConnectedMiniPlayer extends ConsumerWidget {
-  const _ConnectedMiniPlayer({required this.playback});
-
-  final PlaybackStateSnapshot playback;
+  const _ConnectedMiniPlayer();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = context.pocketPodColors;
+    final (track, isPlaying, duration) = ref.watch(
+      currentPlaybackStateProvider.select(
+        (s) => (s.currentTrack, s.isPlaying, s.duration),
+      ),
+    );
+    if (track == null) return const SizedBox.shrink();
+
+    final effectiveDuration =
+        duration.inMilliseconds > 0 ? duration : track.duration;
+    final currentPosition = ref.read(currentPlaybackStateProvider).position;
+
     return ColoredBox(
       color: colors.canvas,
-      child: MiniPlayerBar.fromPlaybackState(
-        playbackState: playback,
+      child: MiniPlayerBar(
+        track: track,
+        isPlaying: isPlaying,
+        position: currentPosition,
+        duration: effectiveDuration,
         margin: const EdgeInsets.fromLTRB(14, 6, 14, 8),
         onTap: () => context.push('/now-playing'),
         onTogglePlayPause: () =>

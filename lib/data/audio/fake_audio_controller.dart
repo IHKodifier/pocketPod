@@ -398,6 +398,29 @@ class FakeAudioController implements AudioController {
   }
 
   @override
+  Future<void> refreshTrackMetadata(Track updatedTrack) async {
+    if (_disposed || _queue.isEmpty) return;
+    var changed = false;
+    for (var i = 0; i < _queue.length; i++) {
+      if (_queue[i].id == updatedTrack.id) {
+        _queue[i] = updatedTrack;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+
+    final current = _currentState.currentIndex;
+    final nextCurrentTrack =
+        (current >= 0 && current < _queue.length) ? _queue[current] : null;
+    _emitPlayback(
+      _currentState.copyWith(
+        currentTrack: nextCurrentTrack,
+        queue: List<Track>.unmodifiable(_queue),
+      ),
+    );
+  }
+
+  @override
   Future<void> applySettings(AppSettings settings) async {
     if (_disposed) return;
 

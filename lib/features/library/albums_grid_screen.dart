@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -35,7 +36,15 @@ class AlbumsGridScreen extends ConsumerStatefulWidget {
 class _AlbumsGridScreenState extends ConsumerState<AlbumsGridScreen> {
   _AlbumSortMode _sortMode = _AlbumSortMode.title;
 
+  List<AlbumSummary>? _cachedSourceAlbums;
+  _AlbumSortMode? _cachedSortMode;
+  List<AlbumSummary> _cachedSortedAlbums = const [];
+
   List<AlbumSummary> _sortedAlbums(List<AlbumSummary> source) {
+    if (identical(source, _cachedSourceAlbums) &&
+        _sortMode == _cachedSortMode) {
+      return _cachedSortedAlbums;
+    }
     final sorted = List<AlbumSummary>.from(source);
     switch (_sortMode) {
       case _AlbumSortMode.title:
@@ -58,6 +67,9 @@ class _AlbumsGridScreenState extends ConsumerState<AlbumsGridScreen> {
           return a.name.toLowerCase().compareTo(b.name.toLowerCase());
         });
     }
+    _cachedSourceAlbums = source;
+    _cachedSortMode = _sortMode;
+    _cachedSortedAlbums = sorted;
     return sorted;
   }
 
@@ -65,7 +77,17 @@ class _AlbumsGridScreenState extends ConsumerState<AlbumsGridScreen> {
   Widget build(BuildContext context) {
     final colors = context.pocketPodColors;
     final albumsAsync = ref.watch(albumsProvider);
-    final playback = ref.watch(currentPlaybackStateProvider);
+    final activeAlbum = ref.watch(
+      playbackStateProvider.select((asyncState) {
+        final track = asyncState.valueOrNull?.currentTrack;
+        if (track == null) return null;
+        return (
+          album: track.album.trim().toLowerCase(),
+          artist: track.artist.trim().toLowerCase(),
+          albumArtist: track.albumArtist?.trim().toLowerCase(),
+        );
+      }),
+    );
     final demoEnabled = ref.watch(
       settingsControllerProvider.select((s) => s.demoLibraryEnabled),
     );
@@ -82,7 +104,7 @@ class _AlbumsGridScreenState extends ConsumerState<AlbumsGridScreen> {
         onSettingsTap: () => context.push('/settings'),
         onSearchTap: () => context.push('/search'),
         showThemeToggle: true,
-        showNowPlaying: playback.hasTrack,
+        showNowPlaying: activeAlbum != null,
         onNowPlayingTap: () => context.push('/now-playing'),
         trailingTitleWidget: PocketPodChip(
           label: _sortMode.label,
@@ -141,7 +163,6 @@ class _AlbumsGridScreenState extends ConsumerState<AlbumsGridScreen> {
           }
 
           final sorted = _sortedAlbums(albums);
-          final currentTrack = playback.currentTrack;
 
           return LayoutBuilder(
             builder: (context, constraints) {
@@ -153,6 +174,7 @@ class _AlbumsGridScreenState extends ConsumerState<AlbumsGridScreen> {
                       : 2;
 
               return GridView.builder(
+                scrollCacheExtent: const ScrollCacheExtent.pixels(400),
                 padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                   crossAxisCount: crossAxisCount,
@@ -163,8 +185,7 @@ class _AlbumsGridScreenState extends ConsumerState<AlbumsGridScreen> {
                 itemCount: sorted.length,
                 itemBuilder: (context, index) {
                   final album = sorted[index];
-                  final isCurrentAlbum = currentTrack != null &&
-                      _matchesAlbum(currentTrack, album);
+                  final isCurrentAlbum = _matchesAlbum(activeAlbum, album);
 
                   return _AlbumGridCard(
                     album: album,
@@ -183,14 +204,16 @@ class _AlbumsGridScreenState extends ConsumerState<AlbumsGridScreen> {
     );
   }
 
-  static bool _matchesAlbum(Track track, AlbumSummary album) {
-    if (track.album.trim().toLowerCase() != album.name.trim().toLowerCase()) {
+  static bool _matchesAlbum(
+    ({String album, String artist, String? albumArtist})? active,
+    AlbumSummary album,
+  ) {
+    if (active == null) return false;
+    if (active.album != album.name.trim().toLowerCase()) {
       return false;
     }
     final targetArtist = album.artist.trim().toLowerCase();
-    if (track.artist.trim().toLowerCase() == targetArtist) return true;
-    final albumArtist = track.albumArtist?.trim().toLowerCase();
-    return albumArtist != null && albumArtist == targetArtist;
+    return active.artist == targetArtist || active.albumArtist == targetArtist;
   }
 }
 
@@ -245,89 +268,91 @@ class _AlbumGridCardState extends State<_AlbumGridCard> {
         album.formatLabel.trim().toUpperCase(),
     ];
 
-    return AnimatedScale(
-      scale: _pressed ? 0.98 : 1.0,
-      duration: PocketPodMotion.chipPress,
-      curve: PocketPodMotion.pressCurve,
-      child: AnimatedContainer(
-        duration: PocketPodMotion.rowSelection,
+    return RepaintBoundary(
+      child: AnimatedScale(
+        scale: _pressed ? 0.98 : 1.0,
+        duration: PocketPodMotion.chipPress,
         curve: PocketPodMotion.pressCurve,
-        decoration: decoration,
-        child: Material(
-          type: MaterialType.transparency,
-          borderRadius: radius,
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: widget.onTap,
-            onLongPress: widget.onLongPress,
-            onHighlightChanged: (v) {
-              if (_pressed != v) setState(() => _pressed = v);
-            },
+        child: AnimatedContainer(
+          duration: PocketPodMotion.rowSelection,
+          curve: PocketPodMotion.pressCurve,
+          decoration: decoration,
+          child: Material(
+            type: MaterialType.transparency,
             borderRadius: radius,
-            splashColor: selected
-                ? PocketPodPalette.whiteGlass20
-                : colors.accentText.withValues(alpha: 0.08),
-            child: Padding(
-              padding: const EdgeInsets.all(9),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  AlbumArtwork(
-                    artworkPath: album.artworkPath,
-                    artworkBytes: album.artworkBytes,
-                    title: album.name,
-                    artist: album.artist,
-                    borderRadius: PocketPodRadii.lg,
-                    selected: selected,
-                    hiResBadge: _badgeForFormat(album.formatLabel),
-                  ),
-                  const SizedBox(height: PocketPodSpacing.space8),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 2),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          album.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: PocketPodTypography.bodyMedium(
-                            color: selected
-                                ? PocketPodPalette.pureWhite
-                                : colors.textPrimary,
-                            weight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 1),
-                        Text(
-                          album.artist,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: PocketPodTypography.captionMeta(
-                            color: selected
-                                ? PocketPodPalette.whiteSubtle
-                                : colors.textSecondary,
-                            weight: FontWeight.w500,
-                          ),
-                        ),
-                        const SizedBox(height: 1),
-                        Text(
-                          detailParts.join(' · '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: PocketPodTypography.microLabel(
-                            color: selected
-                                ? PocketPodPalette.whiteSubtle
-                                : colors.textMuted,
-                            weight: FontWeight.w400,
-                            tabular: true,
-                          ),
-                        ),
-                      ],
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: widget.onTap,
+              onLongPress: widget.onLongPress,
+              onHighlightChanged: (v) {
+                if (_pressed != v) setState(() => _pressed = v);
+              },
+              borderRadius: radius,
+              splashColor: selected
+                  ? PocketPodPalette.whiteGlass20
+                  : colors.accentText.withValues(alpha: 0.08),
+              child: Padding(
+                padding: const EdgeInsets.all(9),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    AlbumArtwork(
+                      artworkPath: album.artworkPath,
+                      artworkBytes: album.artworkBytes,
+                      title: album.name,
+                      artist: album.artist,
+                      borderRadius: PocketPodRadii.lg,
+                      selected: selected,
+                      hiResBadge: _badgeForFormat(album.formatLabel),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: PocketPodSpacing.space8),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            album.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: PocketPodTypography.bodyMedium(
+                              color: selected
+                                  ? PocketPodPalette.pureWhite
+                                  : colors.textPrimary,
+                              weight: FontWeight.w700,
+                            ),
+                          ),
+                          const SizedBox(height: 1),
+                          Text(
+                            album.artist,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: PocketPodTypography.captionMeta(
+                              color: selected
+                                  ? PocketPodPalette.whiteSubtle
+                                  : colors.textSecondary,
+                              weight: FontWeight.w500,
+                            ),
+                          ),
+                          const SizedBox(height: 1),
+                          Text(
+                            detailParts.join(' · '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: PocketPodTypography.microLabel(
+                              color: selected
+                                  ? PocketPodPalette.whiteSubtle
+                                  : colors.textMuted,
+                              weight: FontWeight.w400,
+                              tabular: true,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
