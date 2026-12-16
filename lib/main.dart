@@ -22,7 +22,7 @@ Future<void> main() async {
   final settingsRepository = SharedPrefsSettingsRepository(
     preferences: sharedPrefs,
   );
-  final initialSettings = await settingsRepository.loadSettings();
+  var initialSettings = await settingsRepository.loadSettings();
 
   // 2. Initialize local SQLite database & library repository.
   final database = PocketPodDatabase();
@@ -36,14 +36,19 @@ Future<void> main() async {
     demoSeeder: demoSeeder,
   );
 
-  // Auto-seed bundled Demo Library on first launch (idempotent) so PocketPod
-  // opens with immediately playable tracks, albums, and playlists.
-  try {
-    await demoSeeder.seedIfNeeded(
-      demoEnabled: initialSettings.demoLibraryEnabled,
-    );
-  } catch (error, stackTrace) {
-    debugPrint('PocketPod demo seeding warning: $error\n$stackTrace');
+  // Auto-seed bundled Demo Library ONLY on virgin first launch so user edits
+  // or deletions to Watched Folders are never overwritten on app restart.
+  if (!initialSettings.hasCompletedInitialDemoSeed &&
+      initialSettings.demoLibraryEnabled) {
+    try {
+      await demoSeeder.seedIfNeeded(demoEnabled: true);
+      initialSettings = initialSettings.copyWith(
+        hasCompletedInitialDemoSeed: true,
+      );
+      await settingsRepository.saveSettings(initialSettings);
+    } catch (error, stackTrace) {
+      debugPrint('PocketPod demo seeding warning: $error\n$stackTrace');
+    }
   }
 
   // 4. Initialize audio playback & 5-band hardware EQ controller.
@@ -53,6 +58,10 @@ Future<void> main() async {
       await libraryRepository.incrementPlayCount(track.id);
       container?.read(libraryRevisionProvider.notifier).state++;
     },
+    onSaveTrackPosition: (trackId, positionMs) =>
+        libraryRepository.saveTrackPosition(trackId, positionMs),
+    loadTrackPosition: (trackId) =>
+        libraryRepository.getTrackPosition(trackId),
   );
 
   try {

@@ -63,8 +63,21 @@ class _SettingsHubScreenState extends ConsumerState<SettingsHubScreen> {
   }
 
   Future<void> _cycleSeekStep() async {
-    HapticFeedback.selectionClick();
     await ref.read(settingsControllerProvider.notifier).cycleSeekStepSeconds();
+  }
+
+  Future<void> _selectHapticIntensity(HapticIntensity intensity) async {
+    await ref
+        .read(settingsControllerProvider.notifier)
+        .setHapticIntensity(intensity);
+    switch (intensity) {
+      case HapticIntensity.low:
+        HapticFeedback.selectionClick();
+      case HapticIntensity.mid:
+        HapticFeedback.lightImpact();
+      case HapticIntensity.high:
+        HapticFeedback.heavyImpact();
+    }
   }
 
   Future<void> _showSeekStepPicker(int currentSeconds) async {
@@ -146,7 +159,6 @@ class _SettingsHubScreenState extends ConsumerState<SettingsHubScreen> {
 
     if (!mounted) return;
     if (selected != null && selected != currentSeconds) {
-      HapticFeedback.selectionClick();
       await ref
           .read(settingsControllerProvider.notifier)
           .setSeekStepSeconds(selected);
@@ -325,13 +337,29 @@ class _SettingsHubScreenState extends ConsumerState<SettingsHubScreen> {
                   accent: true,
                 ),
               ),
+              _SettingsRow(
+                icon: Icons.history_rounded,
+                iconGradient: PocketPodSwatches.deepCobalt,
+                title: 'Remember Playback Position',
+                subtitle: 'Resume each track from where you last paused it',
+                onTap: () => ref
+                    .read(settingsControllerProvider.notifier)
+                    .setRememberTrackPosition(!settings.rememberTrackPosition),
+                trailing: PocketPodSwitch(
+                  value: settings.rememberTrackPosition,
+                  semanticLabel: 'Remember Playback Position',
+                  onChanged: (value) => ref
+                      .read(settingsControllerProvider.notifier)
+                      .setRememberTrackPosition(value),
+                ),
+              ),
             ],
           ),
 
           const SizedBox(height: PocketPodSpacing.space14),
 
-          // Section 3 — Appearance
-          const SectionLabel(title: 'Appearance'),
+          // Section 3 — Appearance & Controls
+          const SectionLabel(title: 'Appearance & Controls'),
           PocketPodGroupedCard(
             children: [
               Padding(
@@ -403,6 +431,86 @@ class _SettingsHubScreenState extends ConsumerState<SettingsHubScreen> {
                       ],
                     ),
                   ],
+                ),
+              ),
+              _SettingsRow(
+                icon: Icons.vibration_rounded,
+                iconGradient: PocketPodSwatches.steelBlue,
+                title: 'Media Button Haptics',
+                subtitle:
+                    'Tactile feedback on media buttons only · off saves battery',
+                onTap: () => ref
+                    .read(settingsControllerProvider.notifier)
+                    .setHapticFeedbackEnabled(!settings.hapticFeedbackEnabled),
+                trailing: PocketPodSwitch(
+                  value: settings.hapticFeedbackEnabled,
+                  semanticLabel: 'Media Button Haptics',
+                  onChanged: (value) => ref
+                      .read(settingsControllerProvider.notifier)
+                      .setHapticFeedbackEnabled(value),
+                ),
+              ),
+              AnimatedOpacity(
+                opacity: settings.hapticFeedbackEnabled ? 1.0 : 0.42,
+                duration: PocketPodMotion.rowSelection,
+                child: IgnorePointer(
+                  ignoring: !settings.hapticFeedbackEnabled,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      PocketPodSpacing.space14,
+                      PocketPodSpacing.space12,
+                      PocketPodSpacing.space14,
+                      PocketPodSpacing.space12,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Haptic Intensity',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: PocketPodTypography.bodyMedium(
+                                  color: colors.textPrimary,
+                                  weight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            if (!settings.hapticFeedbackEnabled)
+                              Text(
+                                'Disabled',
+                                style: PocketPodTypography.microLabel(
+                                  color: colors.textSecondary,
+                                  weight: FontWeight.w500,
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: PocketPodSpacing.space10),
+                        PocketPodSegmentedControl<HapticIntensity>(
+                          selected: settings.hapticIntensity,
+                          onChanged: _selectHapticIntensity,
+                          options: const [
+                            PocketPodSegmentOption(
+                              value: HapticIntensity.low,
+                              label: 'Low',
+                            ),
+                            PocketPodSegmentOption(
+                              value: HapticIntensity.mid,
+                              label: 'Mid',
+                            ),
+                            PocketPodSegmentOption(
+                              value: HapticIntensity.high,
+                              label: 'High',
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ],

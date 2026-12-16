@@ -81,6 +81,8 @@ abstract interface class LibraryRepository {
   Future<void> deleteTracksByFolder(String folderId);
   Future<void> deleteDemoTracks();
   Future<void> incrementPlayCount(String trackId);
+  Future<void> saveTrackPosition(String trackId, int positionMs);
+  Future<int> getTrackPosition(String trackId);
 
   // Aggregations & search
   Future<List<ArtistSummary>> getArtists({bool includeDemo = true});

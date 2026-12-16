@@ -3,7 +3,27 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../models/app_settings.dart';
 import '../theme/theme.dart';
+
+/// Triggers configurable tactile haptic feedback for media transport controls.
+///
+/// Returns immediately with zero platform calls when [enabled] is false so
+/// disabling haptics preserves battery life.
+Future<void> triggerMediaHaptic(
+  bool enabled,
+  HapticIntensity intensity,
+) async {
+  if (!enabled) return;
+  switch (intensity) {
+    case HapticIntensity.low:
+      await HapticFeedback.selectionClick();
+    case HapticIntensity.mid:
+      await HapticFeedback.lightImpact();
+    case HapticIntensity.high:
+      await HapticFeedback.heavyImpact();
+  }
+}
 
 /// Optional directional micro-motion played when [PocketPodTransportButton]
 /// is tapped.
@@ -24,9 +44,10 @@ enum TransportButtonMotion {
   skipNext,
 }
 
-/// Reusable circular tactile transport control button with spring scale
-/// feedback, subtle directional micro-motion, circular ink ripple, and haptic
-/// response across Daylight and Smoked Charcoal themes.
+/// Reusable circular tactile transport control button with crisp circular
+/// background, very short visible [InkWell] ripple (`InkRipple.splashFactory`),
+/// snappy press-scale feedback (`~90–110ms`), directional micro-motion, and
+/// configurable media haptic response across Daylight and Smoked Charcoal.
 class PocketPodTransportButton extends StatefulWidget {
   const PocketPodTransportButton({
     super.key,
@@ -45,6 +66,8 @@ class PocketPodTransportButton extends StatefulWidget {
     this.showActiveDot = false,
     this.badgeText,
     this.enableHaptics = true,
+    this.hapticEnabled = true,
+    this.hapticIntensity = HapticIntensity.mid,
   }) : assert(
           icon != null || child != null,
           'Provide either icon or child to PocketPodTransportButton.',
@@ -83,8 +106,15 @@ class PocketPodTransportButton extends StatefulWidget {
   /// Optional tiny corner badge (e.g. `'1'` for Repeat One).
   final String? badgeText;
 
-  /// Triggers [HapticFeedback.lightImpact] on tap when true.
+  /// Whether this button is eligible for media haptics (true ONLY for media
+  /// controls: Play/Pause, Seek Back, Seek Forward, Skip Previous, Skip Next).
   final bool enableHaptics;
+
+  /// User setting mirror (`AppSettings.hapticFeedbackEnabled`).
+  final bool hapticEnabled;
+
+  /// User setting mirror (`AppSettings.hapticIntensity`).
+  final HapticIntensity hapticIntensity;
 
   @override
   State<PocketPodTransportButton> createState() =>
@@ -106,18 +136,18 @@ class _PocketPodTransportButtonState extends State<PocketPodTransportButton>
     super.initState();
     _impulseController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 280),
+      duration: const Duration(milliseconds: 240),
     );
     _impulseAnimation = TweenSequence<double>([
       TweenSequenceItem<double>(
         tween: Tween<double>(begin: 0.0, end: 1.0)
             .chain(CurveTween(curve: Curves.easeOutCubic)),
-        weight: 32,
+        weight: 34,
       ),
       TweenSequenceItem<double>(
         tween: Tween<double>(begin: 1.0, end: 0.0)
             .chain(CurveTween(curve: Curves.easeOutBack)),
-        weight: 68,
+        weight: 66,
       ),
     ]).animate(_impulseController);
   }
@@ -130,8 +160,8 @@ class _PocketPodTransportButtonState extends State<PocketPodTransportButton>
 
   void _handleTap() {
     if (widget.onTap == null) return;
-    if (widget.enableHaptics) {
-      HapticFeedback.lightImpact();
+    if (widget.enableHaptics && widget.hapticEnabled) {
+      triggerMediaHaptic(widget.hapticEnabled, widget.hapticIntensity);
     }
     if (widget.motion != TransportButtonMotion.none) {
       _impulseController.forward(from: 0.0);
@@ -139,102 +169,91 @@ class _PocketPodTransportButtonState extends State<PocketPodTransportButton>
     widget.onTap!();
   }
 
-  BoxDecoration _buildDecoration(PocketPodColors colors) {
+  Color _resolveBackgroundColor(PocketPodColors colors) {
     final isDark = colors.isDark;
+    if (widget.active) {
+      return isDark
+          ? const Color(0x2E058CF5)
+          : const Color(0xFFDCEBFF);
+    }
+    if (isDark) {
+      return widget.immersive
+          ? const Color(0xE623252E)
+          : const Color(0xFF23252E);
+    }
+    return widget.immersive
+        ? const Color(0xEBEBF1F9)
+        : const Color(0xFFE5ECF6);
+  }
 
+  BoxBorder _resolveBorder(PocketPodColors colors) {
+    final isDark = colors.isDark;
+    if (widget.heroPrimary) {
+      return Border.all(
+        color: PocketPodPalette.whiteGlass35,
+        width: 1,
+      );
+    }
+    if (widget.active) {
+      return Border.all(
+        color: isDark ? const Color(0x59058CF5) : const Color(0x4D058CF5),
+        width: 1,
+      );
+    }
+    return Border.all(
+      color: isDark ? const Color(0x1AFFFFFF) : const Color(0x1F2D4463),
+      width: 1,
+    );
+  }
+
+  List<BoxShadow> _resolveShadows(PocketPodColors colors) {
     if (widget.heroPrimary) {
       final compactHero = widget.size < 48;
-      return BoxDecoration(
-        shape: BoxShape.circle,
-        gradient: colors.appleBlueGradient,
-        border: Border.all(
-          color: PocketPodPalette.whiteGlass35,
-          width: 1,
-        ),
-        boxShadow: compactHero
-            ? const [
-                BoxShadow(
-                  color: Color(0x59015DE6),
-                  blurRadius: 12,
-                  spreadRadius: -3,
-                  offset: Offset(0, 4),
-                ),
-              ]
-            : PocketPodShadows.heroPlayButton,
-      );
+      return compactHero
+          ? const [
+              BoxShadow(
+                color: Color(0x59015DE6),
+                blurRadius: 12,
+                spreadRadius: -3,
+                offset: Offset(0, 4),
+              ),
+            ]
+          : PocketPodShadows.heroPlayButton;
     }
 
     if (widget.active) {
-      return BoxDecoration(
-        shape: BoxShape.circle,
-        color: isDark
-            ? (_pressed ? const Color(0x42058CF5) : const Color(0x2B058CF5))
-            : (_pressed ? const Color(0xFFCDE2FF) : const Color(0xFFDCEBFF)),
-        border: Border.all(
-          color: isDark ? const Color(0x59058CF5) : const Color(0x4D058CF5),
-          width: 1,
-        ),
-        boxShadow: isDark
-            ? const [
-                BoxShadow(
-                  color: Color(0x2E000000),
-                  blurRadius: 8,
-                  offset: Offset(0, 2),
-                ),
-              ]
-            : const [
-                BoxShadow(
-                  color: Color(0x16015DE6),
-                  blurRadius: 8,
-                  offset: Offset(0, 2),
-                ),
-              ],
-      );
+      return colors.isDark
+          ? const [
+              BoxShadow(
+                color: Color(0x2E000000),
+                blurRadius: 8,
+                offset: Offset(0, 2),
+              ),
+            ]
+          : const [
+              BoxShadow(
+                color: Color(0x16015DE6),
+                blurRadius: 8,
+                offset: Offset(0, 2),
+              ),
+            ];
     }
 
-    if (isDark) {
-      final baseBg = widget.immersive
-          ? const Color(0xE623252E)
-          : const Color(0xFF23252E);
-      final pressedBg = widget.immersive
-          ? const Color(0xFF2F3240)
-          : const Color(0xFF2E313D);
-      return BoxDecoration(
-        shape: BoxShape.circle,
-        color: _pressed ? pressedBg : baseBg,
-        border: Border.all(
-          color: const Color(0x1AFFFFFF),
-          width: 1,
-        ),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x33000000),
-            blurRadius: 8,
-            offset: Offset(0, 2),
-          ),
-        ],
-      );
-    }
-
-    final lightBaseBg = widget.immersive
-        ? const Color(0xEBEBF1F9)
-        : const Color(0xFFE5ECF6);
-    const lightPressedBg = Color(0xFFD6E1F0);
-    return BoxDecoration(
-      shape: BoxShape.circle,
-      color: _pressed ? lightPressedBg : lightBaseBg,
-      border: Border.all(
-        color: const Color(0x1F2D4463),
-        width: 1,
-      ),
-      boxShadow: const [
-        BoxShadow(
-          color: Color(0x140F172A),
-          blurRadius: 8,
-          offset: Offset(0, 2),
-        ),
-      ],
-    );
+    return colors.isDark
+        ? const [
+            BoxShadow(
+              color: Color(0x33000000),
+              blurRadius: 8,
+              offset: Offset(0, 2),
+            ),
+          ]
+        : const [
+            BoxShadow(
+              color: Color(0x140F172A),
+              blurRadius: 8,
+              offset: Offset(0, 2),
+            ),
+          ];
   }
 
   Color _resolveForegroundColor(PocketPodColors colors) {
@@ -285,7 +304,9 @@ class _PocketPodTransportButtonState extends State<PocketPodTransportButton>
   Widget build(BuildContext context) {
     final colors = context.pocketPodColors;
     final fgColor = _resolveForegroundColor(colors);
-    final decoration = _buildDecoration(colors);
+    final bgColor = _resolveBackgroundColor(colors);
+    final border = _resolveBorder(colors);
+    final shadows = _resolveShadows(colors);
 
     final baseGlyph = widget.child ??
         Icon(
@@ -297,78 +318,112 @@ class _PocketPodTransportButtonState extends State<PocketPodTransportButton>
     final animatedGlyph = _applyDirectionalMotion(baseGlyph);
 
     final splashColor = widget.heroPrimary
-        ? PocketPodPalette.whiteGlass24
-        : colors.brandBlueStart.withValues(alpha: colors.isDark ? 0.18 : 0.14);
+        ? PocketPodPalette.pureWhite.withValues(alpha: 0.34)
+        : colors.brandBlueStart.withValues(alpha: colors.isDark ? 0.32 : 0.24);
     final highlightColor = widget.heroPrimary
-        ? PocketPodPalette.whiteGlass20
-        : colors.brandBlueStart.withValues(alpha: colors.isDark ? 0.10 : 0.08);
+        ? PocketPodPalette.pureWhite.withValues(alpha: 0.16)
+        : (colors.isDark
+            ? PocketPodPalette.pureWhite.withValues(alpha: 0.12)
+            : colors.brandBlueStart.withValues(alpha: 0.12));
 
-    Widget content = Stack(
-      alignment: Alignment.center,
-      clipBehavior: Clip.none,
-      children: [
-        Center(child: animatedGlyph),
-        if (widget.showActiveDot && widget.active)
-          Positioned(
-            bottom: 4,
-            child: Container(
-              width: 4,
-              height: 4,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: colors.isDark
-                    ? PocketPodPalette.brandBlueLight
-                    : colors.brandBlueEnd,
+    final content = SizedBox.square(
+      dimension: widget.size,
+      child: Stack(
+        alignment: Alignment.center,
+        clipBehavior: Clip.none,
+        children: [
+          Center(child: animatedGlyph),
+          if (widget.showActiveDot && widget.active)
+            Positioned(
+              bottom: 4,
+              child: Container(
+                width: 4,
+                height: 4,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: colors.isDark
+                      ? PocketPodPalette.brandBlueLight
+                      : colors.brandBlueEnd,
+                ),
               ),
             ),
-          ),
-        if (widget.badgeText != null)
-          Positioned(
-            top: 3,
-            right: 3,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 3.5, vertical: 1),
-              decoration: BoxDecoration(
-                color: colors.brandBlueStart,
-                borderRadius: BorderRadius.circular(PocketPodRadii.full),
-              ),
-              child: Text(
-                widget.badgeText!,
-                style: PocketPodTypography.microTag(
-                  color: PocketPodPalette.pureWhite,
-                ).copyWith(fontSize: 8),
+          if (widget.badgeText != null)
+            Positioned(
+              top: 3,
+              right: 3,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 3.5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: colors.brandBlueStart,
+                  borderRadius: BorderRadius.circular(PocketPodRadii.full),
+                ),
+                child: Text(
+                  widget.badgeText!,
+                  style: PocketPodTypography.microTag(
+                    color: PocketPodPalette.pureWhite,
+                  ).copyWith(fontSize: 8),
+                ),
               ),
             ),
-          ),
-      ],
+        ],
+      ),
     );
 
+    final inkWell = InkWell(
+      onTap: widget.onTap == null ? null : _handleTap,
+      onHighlightChanged: (highlighted) {
+        if (_pressed != highlighted) {
+          setState(() => _pressed = highlighted);
+        }
+      },
+      customBorder: const CircleBorder(),
+      radius: widget.size * 0.56,
+      splashFactory: InkRipple.splashFactory,
+      splashColor: splashColor,
+      highlightColor: highlightColor,
+      child: content,
+    );
+
+    final Widget surface = widget.heroPrimary
+        ? Material(
+            type: MaterialType.circle,
+            color: Colors.transparent,
+            clipBehavior: Clip.antiAlias,
+            child: Ink(
+              width: widget.size,
+              height: widget.size,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: colors.appleBlueGradient,
+              ),
+              child: inkWell,
+            ),
+          )
+        : Material(
+            type: MaterialType.circle,
+            color: bgColor,
+            clipBehavior: Clip.antiAlias,
+            child: inkWell,
+          );
+
     Widget button = AnimatedScale(
-      scale: _pressed ? 0.86 : 1.0,
-      duration: Duration(milliseconds: _pressed ? 95 : 220),
+      scale: _pressed ? 0.88 : 1.0,
+      duration: Duration(milliseconds: _pressed ? 90 : 110),
       curve: _pressed ? Curves.easeOutCubic : Curves.easeOutBack,
-      child: AnimatedContainer(
-        duration: PocketPodMotion.chipPress,
-        curve: PocketPodMotion.pressCurve,
+      child: Container(
         width: widget.size,
         height: widget.size,
-        decoration: decoration,
-        child: Material(
-          type: MaterialType.transparency,
-          shape: const CircleBorder(),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: widget.onTap == null ? null : _handleTap,
-            onHighlightChanged: (highlighted) {
-              if (_pressed != highlighted) {
-                setState(() => _pressed = highlighted);
-              }
-            },
-            customBorder: const CircleBorder(),
-            splashColor: splashColor,
-            highlightColor: highlightColor,
-            child: content,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          boxShadow: shadows,
+        ),
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: border,
           ),
+          child: surface,
         ),
       ),
     );

@@ -1,6 +1,7 @@
 export 'album_artwork.dart';
 export 'artist_avatar.dart';
 export 'duration_formatter.dart';
+export 'marquee_text.dart';
 export 'mini_player_bar.dart';
 export 'pocket_pod_bottom_nav.dart';
 export 'pocket_pod_card.dart';
@@ -12,3 +13,5 @@ export 'search_input_pill.dart';
 export 'section_label.dart';
 export 'track_list_tile.dart';
 export 'transport_button.dart';
+export 'vinyl_turntable_artwork.dart';
+export 'zoom_lens_scrubber.dart';

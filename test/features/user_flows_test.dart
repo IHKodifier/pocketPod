@@ -313,8 +313,10 @@ void main() {
         expect(activeHarness.audioController.seekStepSeconds, 30);
 
         // Open Now Playing from Settings top bar and verify seek buttons updated to 30s.
+        // Use timed pumps rather than pumpAndSettle because VinylTurntableArtwork spins while playing.
         await tester.tap(find.byTooltip('Open Now Playing'));
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
 
         expect(find.byType(NowPlayingScreen), findsOneWidget);
         expect(find.byTooltip('Seek forward 30s'), findsOneWidget);
@@ -324,7 +326,7 @@ void main() {
 
         // Tap Seek forward 30s and confirm FakeAudioController jumped 60s -> 90s.
         await tester.tap(find.byTooltip('Seek forward 30s'));
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 200));
         expect(
           activeHarness.audioController.currentState.position,
           const Duration(seconds: 90),
@@ -332,7 +334,7 @@ void main() {
 
         // Tap Seek back 30s and confirm FakeAudioController jumped 90s -> 60s.
         await tester.tap(find.byTooltip('Seek back 30s'));
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 200));
         expect(
           activeHarness.audioController.currentState.position,
           const Duration(seconds: 60),

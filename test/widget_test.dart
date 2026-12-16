@@ -116,8 +116,10 @@ void main() {
       );
 
       // 5. Tap MiniPlayerBar to open Now Playing full-screen modal.
+      // Use timed pumps because VinylTurntableArtwork spins continuously while playing.
       await tester.tap(find.byType(MiniPlayerBar));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
 
       expect(find.byType(NowPlayingScreen), findsOneWidget);
       expect(find.text('Aerodynamic'), findsOneWidget);

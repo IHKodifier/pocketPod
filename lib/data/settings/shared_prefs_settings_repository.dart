@@ -18,6 +18,13 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
   static const String _keyEqEnabled = 'pocketpod.eq_enabled';
   static const String _keyEqPresetName = 'pocketpod.eq_preset_name';
   static const String _keyEqBandGains = 'pocketpod.eq_band_gains';
+  static const String _keyRememberTrackPosition =
+      'pocketpod.remember_track_position';
+  static const String _keyHapticFeedbackEnabled =
+      'pocketpod.haptic_feedback_enabled';
+  static const String _keyHapticIntensity = 'pocketpod.haptic_intensity';
+  static const String _keyHasCompletedInitialDemoSeed =
+      'pocketpod.has_completed_initial_demo_seed';
 
   static const List<String> _allKeys = [
     _keyThemePreference,
@@ -29,6 +36,10 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
     _keyEqEnabled,
     _keyEqPresetName,
     _keyEqBandGains,
+    _keyRememberTrackPosition,
+    _keyHapticFeedbackEnabled,
+    _keyHapticIntensity,
+    _keyHasCompletedInitialDemoSeed,
   ];
 
   SharedPreferences? _preferences;
@@ -65,6 +76,12 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
             ? defaults.eqPresetName
             : presetName;
 
+    final hapticIntensityName = prefs.getString(_keyHapticIntensity);
+    final hapticIntensity = HapticIntensity.values.firstWhere(
+      (value) => value.name == hapticIntensityName,
+      orElse: () => defaults.hapticIntensity,
+    );
+
     return AppSettings(
       themePreference: themePreference,
       usbSdAutoScan: prefs.getBool(_keyUsbSdAutoScan) ?? defaults.usbSdAutoScan,
@@ -78,6 +95,14 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
       eqEnabled: prefs.getBool(_keyEqEnabled) ?? defaults.eqEnabled,
       eqPresetName: resolvedPresetName,
       eqBandGains: eqBandGains,
+      rememberTrackPosition: prefs.getBool(_keyRememberTrackPosition) ??
+          defaults.rememberTrackPosition,
+      hapticFeedbackEnabled: prefs.getBool(_keyHapticFeedbackEnabled) ??
+          defaults.hapticFeedbackEnabled,
+      hapticIntensity: hapticIntensity,
+      hasCompletedInitialDemoSeed:
+          prefs.getBool(_keyHasCompletedInitialDemoSeed) ??
+              defaults.hasCompletedInitialDemoSeed,
     );
   }
 
@@ -99,6 +124,22 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
       normalized.eqBandGains
           .map((gain) => gain.toStringAsFixed(2))
           .toList(growable: false),
+    );
+    await prefs.setBool(
+      _keyRememberTrackPosition,
+      normalized.rememberTrackPosition,
+    );
+    await prefs.setBool(
+      _keyHapticFeedbackEnabled,
+      normalized.hapticFeedbackEnabled,
+    );
+    await prefs.setString(
+      _keyHapticIntensity,
+      normalized.hapticIntensity.name,
+    );
+    await prefs.setBool(
+      _keyHasCompletedInitialDemoSeed,
+      normalized.hasCompletedInitialDemoSeed,
     );
 
     if (!_controller.isClosed) {
@@ -159,6 +200,10 @@ class SharedPrefsSettingsRepository implements SettingsRepository {
           ? 'Flat'
           : settings.eqPresetName.trim(),
       eqBandGains: List<double>.unmodifiable(gains),
+      rememberTrackPosition: settings.rememberTrackPosition,
+      hapticFeedbackEnabled: settings.hapticFeedbackEnabled,
+      hapticIntensity: settings.hapticIntensity,
+      hasCompletedInitialDemoSeed: settings.hasCompletedInitialDemoSeed,
     );
   }
 

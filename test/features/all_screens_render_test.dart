@@ -25,6 +25,7 @@ void main() {
         required Type screenType,
         bool preloadPlayback = false,
         Duration? preloadPosition,
+        bool settle = true,
         required Future<void> Function(WidgetTester tester) assertions,
       }) async {
         configureMobileViewport(tester);
@@ -54,7 +55,7 @@ void main() {
           await tester.pumpWidget(
             activeHarness.buildApp(initialLocation: route),
           );
-          await pumpWithSql(tester);
+          await pumpWithSql(tester, settle: settle);
 
           expect(find.byType(screenType), findsOneWidget);
 
@@ -182,6 +183,7 @@ void main() {
           screenType: NowPlayingScreen,
           preloadPlayback: true,
           preloadPosition: const Duration(seconds: 75),
+          settle: false,
           assertions: (tester) async {
             expect(find.text('Digital Love'), findsOneWidget);
             expect(find.text('Daft Punk — Discovery'), findsOneWidget);

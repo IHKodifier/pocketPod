@@ -8,6 +8,7 @@ import '../providers/app_providers.dart';
 import '../theme/theme.dart';
 import 'album_artwork.dart';
 import 'duration_formatter.dart';
+import 'marquee_text.dart';
 import 'transport_button.dart';
 
 /// Frosted floating mini-player bar positioned directly above [PocketPodBottomNav].
@@ -139,10 +140,9 @@ class MiniPlayerBar extends StatelessWidget {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Text(
+                                  MarqueeText(
                                     track.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.start,
                                     style: PocketPodTypography.bodyMedium(
                                       color: colors.textPrimary,
                                       weight: FontWeight.w600,
@@ -169,36 +169,22 @@ class MiniPlayerBar extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(width: PocketPodSpacing.space8),
-                            if (onSkipPrevious != null) ...[
-                              PocketPodTransportButton(
-                                icon: Icons.skip_previous_rounded,
-                                size: 34,
-                                iconSize: 18,
-                                motion: TransportButtonMotion.skipPrevious,
-                                tooltip: 'Previous track',
-                                onTap: onSkipPrevious,
+                            if (hasScope)
+                              _MiniPlayerScopedControls(
+                                isPlaying: isPlaying,
+                                onTogglePlayPause: onTogglePlayPause,
+                                onSkipNext: onSkipNext,
+                                onSkipPrevious: onSkipPrevious,
+                              )
+                            else
+                              _MiniPlayerControlButtons(
+                                isPlaying: isPlaying,
+                                hapticEnabled: true,
+                                hapticIntensity: HapticIntensity.mid,
+                                onTogglePlayPause: onTogglePlayPause,
+                                onSkipNext: onSkipNext,
+                                onSkipPrevious: onSkipPrevious,
                               ),
-                              const SizedBox(width: PocketPodSpacing.space4),
-                            ],
-                            PocketPodTransportButton(
-                              icon: isPlaying
-                                  ? Icons.pause_rounded
-                                  : Icons.play_arrow_rounded,
-                              size: 36,
-                              iconSize: 20,
-                              heroPrimary: true,
-                              tooltip: isPlaying ? 'Pause' : 'Play',
-                              onTap: onTogglePlayPause,
-                            ),
-                            const SizedBox(width: PocketPodSpacing.space4),
-                            PocketPodTransportButton(
-                              icon: Icons.skip_next_rounded,
-                              size: 34,
-                              iconSize: 18,
-                              motion: TransportButtonMotion.skipNext,
-                              tooltip: 'Next track',
-                              onTap: onSkipNext,
-                            ),
                           ],
                         ),
                       ),
@@ -382,3 +368,99 @@ class _MiniPlayerStaticSubtitle extends StatelessWidget {
 
 /// Alias matching DESIGN_SYSTEM.md §5.3.
 typedef PocketPodMiniPlayer = MiniPlayerBar;
+
+class _MiniPlayerScopedControls extends ConsumerWidget {
+  const _MiniPlayerScopedControls({
+    required this.isPlaying,
+    required this.onTogglePlayPause,
+    required this.onSkipNext,
+    this.onSkipPrevious,
+  });
+
+  final bool isPlaying;
+  final VoidCallback onTogglePlayPause;
+  final VoidCallback onSkipNext;
+  final VoidCallback? onSkipPrevious;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final (hapticEnabled, hapticIntensity) = ref.watch(
+      settingsControllerProvider.select(
+        (s) => (s.hapticFeedbackEnabled, s.hapticIntensity),
+      ),
+    );
+
+    return _MiniPlayerControlButtons(
+      isPlaying: isPlaying,
+      hapticEnabled: hapticEnabled,
+      hapticIntensity: hapticIntensity,
+      onTogglePlayPause: onTogglePlayPause,
+      onSkipNext: onSkipNext,
+      onSkipPrevious: onSkipPrevious,
+    );
+  }
+}
+
+class _MiniPlayerControlButtons extends StatelessWidget {
+  const _MiniPlayerControlButtons({
+    required this.isPlaying,
+    required this.hapticEnabled,
+    required this.hapticIntensity,
+    required this.onTogglePlayPause,
+    required this.onSkipNext,
+    this.onSkipPrevious,
+  });
+
+  final bool isPlaying;
+  final bool hapticEnabled;
+  final HapticIntensity hapticIntensity;
+  final VoidCallback onTogglePlayPause;
+  final VoidCallback onSkipNext;
+  final VoidCallback? onSkipPrevious;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (onSkipPrevious != null) ...[
+          PocketPodTransportButton(
+            icon: Icons.skip_previous_rounded,
+            size: 34,
+            iconSize: 18,
+            motion: TransportButtonMotion.skipPrevious,
+            tooltip: 'Previous track',
+            enableHaptics: true,
+            hapticEnabled: hapticEnabled,
+            hapticIntensity: hapticIntensity,
+            onTap: onSkipPrevious,
+          ),
+          const SizedBox(width: PocketPodSpacing.space4),
+        ],
+        PocketPodTransportButton(
+          icon: isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+          size: 36,
+          iconSize: 20,
+          heroPrimary: true,
+          tooltip: isPlaying ? 'Pause' : 'Play',
+          enableHaptics: true,
+          hapticEnabled: hapticEnabled,
+          hapticIntensity: hapticIntensity,
+          onTap: onTogglePlayPause,
+        ),
+        const SizedBox(width: PocketPodSpacing.space4),
+        PocketPodTransportButton(
+          icon: Icons.skip_next_rounded,
+          size: 34,
+          iconSize: 18,
+          motion: TransportButtonMotion.skipNext,
+          tooltip: 'Next track',
+          enableHaptics: true,
+          hapticEnabled: hapticEnabled,
+          hapticIntensity: hapticIntensity,
+          onTap: onSkipNext,
+        ),
+      ],
+    );
+  }
+}

@@ -7,6 +7,20 @@ enum AppThemePreference {
   system,
 }
 
+/// Tactile feedback intensity for PocketPod media control buttons.
+enum HapticIntensity {
+  low,
+  mid,
+  high;
+
+  /// Human-readable label shown in Settings Hub.
+  String get label => switch (this) {
+        HapticIntensity.low => 'Low',
+        HapticIntensity.mid => 'Mid',
+        HapticIntensity.high => 'High',
+      };
+}
+
 /// Immutable user preferences persisted locally via SharedPreferences.
 @immutable
 class AppSettings {
@@ -20,6 +34,10 @@ class AppSettings {
     this.eqEnabled = false,
     this.eqPresetName = 'Flat',
     this.eqBandGains = const [0.0, 0.0, 0.0, 0.0, 0.0],
+    this.rememberTrackPosition = true,
+    this.hapticFeedbackEnabled = true,
+    this.hapticIntensity = HapticIntensity.mid,
+    this.hasCompletedInitialDemoSeed = false,
   });
 
   static const List<int> allowedSeekSteps = [5, 10, 15, 30];
@@ -33,6 +51,10 @@ class AppSettings {
   final bool eqEnabled;
   final String eqPresetName;
   final List<double> eqBandGains;
+  final bool rememberTrackPosition;
+  final bool hapticFeedbackEnabled;
+  final HapticIntensity hapticIntensity;
+  final bool hasCompletedInitialDemoSeed;
 
   AppSettings copyWith({
     AppThemePreference? themePreference,
@@ -44,6 +66,10 @@ class AppSettings {
     bool? eqEnabled,
     String? eqPresetName,
     List<double>? eqBandGains,
+    bool? rememberTrackPosition,
+    bool? hapticFeedbackEnabled,
+    HapticIntensity? hapticIntensity,
+    bool? hasCompletedInitialDemoSeed,
   }) {
     final nextSeekStep = seekStepSeconds ?? this.seekStepSeconds;
     return AppSettings(
@@ -57,6 +83,13 @@ class AppSettings {
       eqEnabled: eqEnabled ?? this.eqEnabled,
       eqPresetName: eqPresetName ?? this.eqPresetName,
       eqBandGains: eqBandGains ?? this.eqBandGains,
+      rememberTrackPosition:
+          rememberTrackPosition ?? this.rememberTrackPosition,
+      hapticFeedbackEnabled:
+          hapticFeedbackEnabled ?? this.hapticFeedbackEnabled,
+      hapticIntensity: hapticIntensity ?? this.hapticIntensity,
+      hasCompletedInitialDemoSeed:
+          hasCompletedInitialDemoSeed ?? this.hasCompletedInitialDemoSeed,
     );
   }
 
@@ -72,7 +105,11 @@ class AppSettings {
         other.demoLibraryEnabled == demoLibraryEnabled &&
         other.eqEnabled == eqEnabled &&
         other.eqPresetName == eqPresetName &&
-        listEquals(other.eqBandGains, eqBandGains);
+        listEquals(other.eqBandGains, eqBandGains) &&
+        other.rememberTrackPosition == rememberTrackPosition &&
+        other.hapticFeedbackEnabled == hapticFeedbackEnabled &&
+        other.hapticIntensity == hapticIntensity &&
+        other.hasCompletedInitialDemoSeed == hasCompletedInitialDemoSeed;
   }
 
   @override
@@ -86,9 +123,13 @@ class AppSettings {
         eqEnabled,
         eqPresetName,
         Object.hashAll(eqBandGains),
+        rememberTrackPosition,
+        hapticFeedbackEnabled,
+        hapticIntensity,
+        hasCompletedInitialDemoSeed,
       );
 
   @override
   String toString() =>
-      'AppSettings(theme: ${themePreference.name}, gapless: $gaplessPlayback, replayGain: $replayGainEnabled, seekStep: ${seekStepSeconds}s, demo: $demoLibraryEnabled, eq: $eqEnabled/$eqPresetName)';
+      'AppSettings(theme: ${themePreference.name}, gapless: $gaplessPlayback, replayGain: $replayGainEnabled, seekStep: ${seekStepSeconds}s, demo: $demoLibraryEnabled, eq: $eqEnabled/$eqPresetName, rememberPos: $rememberTrackPosition, haptics: $hapticFeedbackEnabled/${hapticIntensity.name}, seeded: $hasCompletedInitialDemoSeed)';
 }

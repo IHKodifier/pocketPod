@@ -308,7 +308,14 @@ class SqfliteLibraryRepository implements LibraryRepository {
     await db.transaction((txn) async {
       final existingRows = await txn.query(
         PocketPodDatabase.tableTracks,
-        columns: ['id', 'file_path', 'play_count', 'date_added_ms', 'year'],
+        columns: [
+          'id',
+          'file_path',
+          'play_count',
+          'date_added_ms',
+          'year',
+          'last_position_ms',
+        ],
       );
       final existingById = <String, Map<String, Object?>>{};
       final existingByPath = <String, Map<String, Object?>>{};
@@ -337,6 +344,8 @@ class SqfliteLibraryRepository implements LibraryRepository {
           final existingPlayCount = (existing['play_count'] as int?) ?? 0;
           final existingDateAdded = (existing['date_added_ms'] as int?) ?? 0;
           final existingYear = existing['year'] as int?;
+          final existingLastPositionMs =
+              (existing['last_position_ms'] as int?) ?? 0;
 
           final resolvedPlayCount =
               track.playCount == 0 && existingPlayCount > 0
@@ -346,12 +355,17 @@ class SqfliteLibraryRepository implements LibraryRepository {
               existingId != track.id && existingDateAdded > 0
                   ? existingDateAdded
                   : track.dateAddedMs;
+          final resolvedLastPositionMs =
+              track.lastPositionMs == 0 && existingLastPositionMs > 0
+                  ? existingLastPositionMs
+                  : (track.lastPositionMs < 0 ? 0 : track.lastPositionMs);
 
           final values = _trackToRow(
             track.copyWith(
               id: existingId,
               playCount: resolvedPlayCount,
               dateAddedMs: resolvedDateAdded,
+              lastPositionMs: resolvedLastPositionMs,
             ),
             year: year ?? existingYear,
           );
@@ -370,6 +384,7 @@ class SqfliteLibraryRepository implements LibraryRepository {
             'play_count': resolvedPlayCount,
             'date_added_ms': resolvedDateAdded,
             'year': year ?? existingYear,
+            'last_position_ms': resolvedLastPositionMs,
           };
           existingById[existingId] = updatedMeta;
           if (track.filePath != null && track.filePath!.isNotEmpty) {
@@ -624,6 +639,35 @@ class SqfliteLibraryRepository implements LibraryRepository {
     if (updated > 0) {
       _notifyChanged();
     }
+  }
+
+  @override
+  Future<void> saveTrackPosition(String trackId, int positionMs) async {
+    final db = await _db;
+    final safeMs = positionMs < 0 ? 0 : positionMs;
+    await db.update(
+      PocketPodDatabase.tableTracks,
+      {'last_position_ms': safeMs},
+      where: 'id = ?',
+      whereArgs: [trackId],
+    );
+    // Intentionally do NOT call _notifyChanged() so periodic playback position
+    // saves never trigger full library list rebuilds or UI jitter.
+  }
+
+  @override
+  Future<int> getTrackPosition(String trackId) async {
+    final db = await _db;
+    final rows = await db.query(
+      PocketPodDatabase.tableTracks,
+      columns: ['last_position_ms'],
+      where: 'id = ?',
+      whereArgs: [trackId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return 0;
+    final value = (rows.first['last_position_ms'] as int?) ?? 0;
+    return value < 0 ? 0 : value;
   }
 
   /// Returns recorded play history entries ordered newest first.
@@ -1605,6 +1649,7 @@ class SqfliteLibraryRepository implements LibraryRepository {
       'date_added_ms': track.dateAddedMs,
       'folder_id': track.folderId,
       'is_demo': track.isDemo ? 1 : 0,
+      'last_position_ms': track.lastPositionMs < 0 ? 0 : track.lastPositionMs,
     };
   }
 
@@ -1632,6 +1677,7 @@ class SqfliteLibraryRepository implements LibraryRepository {
       dateAddedMs: (row['date_added_ms'] as int?) ?? 0,
       folderId: row['folder_id'] as String?,
       isDemo: ((row['is_demo'] as int?) ?? 0) == 1,
+      lastPositionMs: (row['last_position_ms'] as int?) ?? 0,
     );
   }
 

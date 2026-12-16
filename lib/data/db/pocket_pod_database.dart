@@ -12,7 +12,7 @@ class PocketPodDatabase {
     this.databaseName = 'pocket_pod.db',
   });
 
-  static const int schemaVersion = 1;
+  static const int schemaVersion = 2;
 
   static const String tableWatchedFolders = 'watched_folders';
   static const String tableTracks = 'tracks';
@@ -126,7 +126,8 @@ class PocketPodDatabase {
         play_count INTEGER NOT NULL DEFAULT 0,
         date_added_ms INTEGER NOT NULL,
         folder_id TEXT,
-        is_demo INTEGER NOT NULL DEFAULT 0
+        is_demo INTEGER NOT NULL DEFAULT 0,
+        last_position_ms INTEGER NOT NULL DEFAULT 0
       )
     ''');
 
@@ -220,7 +221,16 @@ class PocketPodDatabase {
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
-    // Reserved for future schema migrations beyond v1.
+    if (oldVersion < 2) {
+      final columns = await db.rawQuery('PRAGMA table_info($tableTracks)');
+      final hasLastPosition =
+          columns.any((col) => col['name'] == 'last_position_ms');
+      if (!hasLastPosition) {
+        await db.execute(
+          'ALTER TABLE $tableTracks ADD COLUMN last_position_ms INTEGER NOT NULL DEFAULT 0',
+        );
+      }
+    }
   }
 
   /// Closes the underlying SQLite connection if open.

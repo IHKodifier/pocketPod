@@ -103,6 +103,11 @@ class UpNextQueueScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = context.pocketPodColors;
     final playback = ref.watch(currentPlaybackStateProvider);
+    final (hapticEnabled, hapticIntensity) = ref.watch(
+      settingsControllerProvider.select(
+        (s) => (s.hapticFeedbackEnabled, s.hapticIntensity),
+      ),
+    );
     final audio = ref.read(audioControllerProvider);
 
     final currentTrack = playback.currentTrack;
@@ -152,6 +157,8 @@ class UpNextQueueScreen extends ConsumerWidget {
       bottomNavigationBar: _QueueBottomDock(
         playback: playback,
         canSave: saveableTracks.isNotEmpty,
+        hapticEnabled: hapticEnabled,
+        hapticIntensity: hapticIntensity,
         onSavePlaylist: () =>
             _saveQueueAsPlaylist(context, ref, saveableTracks),
         onTogglePlayPause: () => audio.togglePlayPause(),
@@ -166,6 +173,8 @@ class UpNextQueueScreen extends ConsumerWidget {
               child: _ActiveNowPlayingCard(
                 track: currentTrack,
                 playback: playback,
+                hapticEnabled: hapticEnabled,
+                hapticIntensity: hapticIntensity,
                 onTap: () => _openNowPlaying(context),
                 onTogglePlayPause: () => audio.togglePlayPause(),
               ),
@@ -379,12 +388,16 @@ class _ActiveNowPlayingCard extends StatelessWidget {
   const _ActiveNowPlayingCard({
     required this.track,
     required this.playback,
+    required this.hapticEnabled,
+    required this.hapticIntensity,
     required this.onTap,
     required this.onTogglePlayPause,
   });
 
   final Track track;
   final PlaybackStateSnapshot playback;
+  final bool hapticEnabled;
+  final HapticIntensity hapticIntensity;
   final VoidCallback onTap;
   final VoidCallback onTogglePlayPause;
 
@@ -456,18 +469,24 @@ class _ActiveNowPlayingCard extends StatelessWidget {
           ),
           const SizedBox(width: 10),
           Material(
-            type: MaterialType.transparency,
-            shape: const CircleBorder(),
+            type: MaterialType.circle,
+            color: PocketPodPalette.whiteGlass20,
             clipBehavior: Clip.antiAlias,
             child: InkWell(
-              onTap: onTogglePlayPause,
+              onTap: () {
+                triggerMediaHaptic(hapticEnabled, hapticIntensity);
+                onTogglePlayPause();
+              },
               customBorder: const CircleBorder(),
+              radius: 22,
+              splashFactory: InkRipple.splashFactory,
+              splashColor: PocketPodPalette.whiteGlass35,
+              highlightColor: PocketPodPalette.whiteGlass20,
               child: Container(
                 width: 38,
                 height: 38,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: PocketPodPalette.whiteGlass20,
                   border: Border.all(
                     color: PocketPodPalette.whiteGlass30,
                     width: 1,
@@ -493,6 +512,8 @@ class _QueueBottomDock extends StatelessWidget {
   const _QueueBottomDock({
     required this.playback,
     required this.canSave,
+    required this.hapticEnabled,
+    required this.hapticIntensity,
     required this.onSavePlaylist,
     required this.onTogglePlayPause,
     required this.onSkipNext,
@@ -500,6 +521,8 @@ class _QueueBottomDock extends StatelessWidget {
 
   final PlaybackStateSnapshot playback;
   final bool canSave;
+  final bool hapticEnabled;
+  final HapticIntensity hapticIntensity;
   final VoidCallback onSavePlaylist;
   final VoidCallback onTogglePlayPause;
   final VoidCallback onSkipNext;
@@ -546,6 +569,9 @@ class _QueueBottomDock extends StatelessWidget {
                     size: 40,
                     iconSize: 22,
                     tooltip: playback.isPlaying ? 'Pause' : 'Play',
+                    enableHaptics: true,
+                    hapticEnabled: hapticEnabled,
+                    hapticIntensity: hapticIntensity,
                     onTap: playback.hasTrack ? onTogglePlayPause : null,
                   ),
                   const SizedBox(width: 8),
@@ -556,6 +582,9 @@ class _QueueBottomDock extends StatelessWidget {
                     iconSize: 22,
                     motion: TransportButtonMotion.skipNext,
                     tooltip: 'Next track',
+                    enableHaptics: true,
+                    hapticEnabled: hapticEnabled,
+                    hapticIntensity: hapticIntensity,
                     onTap: playback.hasNext ? onSkipNext : null,
                   ),
                 ],

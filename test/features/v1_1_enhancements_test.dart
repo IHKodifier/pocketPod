@@ -15,6 +15,28 @@ import 'package:pocket_pod/features/settings/settings.dart';
 import 'test_harness.dart';
 
 void main() {
+  /// Pumps frames while letting real isolate-backed `sqflite_common_ffi` queries
+  /// complete outside `FakeAsync` WITHOUT calling `pumpAndSettle()` — safe for
+  /// screens with continuous repeating animations (`VinylTurntableArtwork`,
+  /// overflowing `MarqueeText`).
+  Future<void> pumpSqlFrames(
+    WidgetTester tester, {
+    int maxRetries = 20,
+    Duration stepDelay = const Duration(milliseconds: 40),
+    Duration finalPump = const Duration(milliseconds: 250),
+  }) async {
+    for (var i = 0; i < maxRetries; i++) {
+      await tester.runAsync(() => Future<void>.delayed(stepDelay));
+      await tester.pump();
+      final hasSpinner =
+          find.byType(CircularProgressIndicator).evaluate().isNotEmpty;
+      if (!hasSpinner && i >= 1) {
+        break;
+      }
+    }
+    await tester.pump(finalPump);
+  }
+
   /// Runs [body] inside a 390×844 mobile viewport with a fresh in-memory
   /// [PocketPodTestHarness], capturing any [FlutterError] (including layout
   /// overflows) and asserting zero exceptions on completion.
@@ -25,6 +47,7 @@ void main() {
     bool seedDemo = true,
     bool preloadPlayback = false,
     Duration? preloadPosition,
+    bool settle = true,
     required Future<void> Function(PocketPodTestHarness harness) body,
   }) async {
     configureMobileViewport(tester);
@@ -51,7 +74,11 @@ void main() {
       await tester.pumpWidget(
         activeHarness.buildApp(initialLocation: initialLocation),
       );
-      await pumpWithSql(tester);
+      if (settle) {
+        await pumpWithSql(tester);
+      } else {
+        await pumpSqlFrames(tester);
+      }
 
       await body(activeHarness);
 
@@ -93,12 +120,13 @@ void main() {
   }
 
   /// Yields to real SQLite FFI isolate queries until [finder] matches AND no
-  /// [CircularProgressIndicator] remains spinning, then settles animations.
+  /// [CircularProgressIndicator] remains spinning, then settles or pumps frames.
   Future<void> pumpUntilReady(
     WidgetTester tester,
     Finder finder, {
     int maxRetries = 30,
     Duration stepDelay = const Duration(milliseconds: 40),
+    bool settle = true,
   }) async {
     for (var i = 0; i < maxRetries; i++) {
       await tester.runAsync(() => Future<void>.delayed(stepDelay));
@@ -106,11 +134,21 @@ void main() {
       final hasSpinner =
           find.byType(CircularProgressIndicator).evaluate().isNotEmpty;
       if (finder.evaluate().isNotEmpty && !hasSpinner) {
-        await tester.pumpAndSettle();
+        if (settle) {
+          await tester.pumpAndSettle();
+        } else {
+          await tester.pump(const Duration(milliseconds: 200));
+          await tester.pump(const Duration(milliseconds: 350));
+        }
         return;
       }
     }
-    await tester.pumpAndSettle();
+    if (settle) {
+      await tester.pumpAndSettle();
+    } else {
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 350));
+    }
   }
 
   // ===========================================================================
@@ -252,7 +290,9 @@ void main() {
               of: find.byType(SongsListScreen),
               matching: find.text('Digital Love (Remastered)'),
             );
-            await pumpUntilReady(tester, updatedSongInList);
+            // settle: false because the renamed title overflows MiniPlayerBar's
+            // MarqueeText and starts its continuous ticker animation.
+            await pumpUntilReady(tester, updatedSongInList, settle: false);
 
             // Sheet dismissed and UI updated in both SongsListScreen & MiniPlayerBar.
             expect(find.text('Save Tags'), findsNothing);
@@ -732,7 +772,7 @@ void main() {
       'v1.1 Now Playing & MiniPlayerBar circular controls ($themeName)',
       () {
         testWidgets(
-          'NowPlayingScreen renders 5 PocketPodTransportButtons in exact 1:1 lock screen dx order and responds to all taps',
+          'NowPlayingScreen matches exact Stitch Now Playing 2026 scrubber & primary transport layout and responds to all taps',
           (tester) async {
             await runWithHarness(
               tester: tester,
@@ -744,6 +784,7 @@ void main() {
               initialLocation: '/now-playing',
               preloadPlayback: true,
               preloadPosition: const Duration(seconds: 75),
+              settle: false,
               body: (harness) async {
                 expect(find.byType(NowPlayingScreen), findsOneWidget);
                 final ctx = tester.element(find.byType(NowPlayingScreen));
@@ -753,7 +794,8 @@ void main() {
                   expectedBrightness == Brightness.dark,
                 );
 
-                // Compare against PocketPodAudioHandler's 1:1 lock screen control sequence.
+                // Verify PocketPodAudioHandler's Android 13+ 5-button Stitch lock
+                // screen control order (with explicit CustomActions for seek).
                 final lockControlsPlaying =
                     PocketPodAudioHandler.buildLockScreenControls(
                   playing: true,
@@ -764,93 +806,153 @@ void main() {
                   lockControlsPlaying.map((c) => c.action).toList(),
                   const <MediaAction>[
                     MediaAction.skipToPrevious,
-                    MediaAction.rewind,
+                    MediaAction.custom,
                     MediaAction.pause,
-                    MediaAction.fastForward,
+                    MediaAction.custom,
                     MediaAction.skipToNext,
                   ],
                 );
+                expect(
+                  lockControlsPlaying[1].customAction?.name,
+                  PocketPodAudioHandler.customActionSeekBackward,
+                );
+                expect(
+                  lockControlsPlaying[3].customAction?.name,
+                  PocketPodAudioHandler.customActionSeekForward,
+                );
 
-                String expectedTooltipForAction(MediaControl control) {
-                  return switch (control.action) {
-                    MediaAction.skipToPrevious => 'Previous track',
-                    MediaAction.rewind => control.label, // 'Seek back 10s'
-                    MediaAction.pause => control.label, // 'Pause'
-                    MediaAction.play => control.label, // 'Play'
-                    MediaAction.fastForward => control.label, // 'Seek forward 10s'
-                    MediaAction.skipToNext => 'Next track',
-                    _ => control.label,
-                  };
-                }
+                // 1. Exact Stitch Scrubber Row:
+                //    [Previous track] — ZoomLensScrubber — [Next track]
+                final prevButton =
+                    findTransportButtonByTooltip('Previous track');
+                final scrubber = find.byType(ZoomLensScrubber);
+                final nextButton = findTransportButtonByTooltip('Next track');
 
-                final orderedFinders = lockControlsPlaying
-                    .map(
-                      (c) => findTransportButtonByTooltip(
-                        expectedTooltipForAction(c),
-                      ),
-                    )
-                    .toList(growable: false);
+                expect(prevButton, findsOneWidget);
+                expect(scrubber, findsOneWidget);
+                expect(nextButton, findsOneWidget);
 
-                for (final finder in orderedFinders) {
-                  expect(finder, findsOneWidget);
-                }
-
-                // Verify heroPrimary & directional micro-motion metadata.
                 expect(
                   tester
-                      .widget<PocketPodTransportButton>(orderedFinders[0])
+                      .widget<PocketPodTransportButton>(prevButton)
                       .motion,
                   TransportButtonMotion.skipPrevious,
                 );
                 expect(
                   tester
-                      .widget<PocketPodTransportButton>(orderedFinders[1])
+                      .widget<PocketPodTransportButton>(nextButton)
+                      .motion,
+                  TransportButtonMotion.skipNext,
+                );
+
+                // 2. Exact Stitch Primary Transport Bar below scrubber:
+                //    [Shuffle · Seek back 10s · Pause · Seek forward 10s · Repeat]
+                final shuffleButton =
+                    findTransportButtonByTooltip('Shuffle Off');
+                final seekBackButton =
+                    findTransportButtonByTooltip(lockControlsPlaying[1].label);
+                final pauseButton =
+                    findTransportButtonByTooltip(lockControlsPlaying[2].label);
+                final seekForwardButton =
+                    findTransportButtonByTooltip(lockControlsPlaying[3].label);
+                final repeatButton = findTransportButtonByTooltip('Repeat Off');
+
+                final primaryFinders = <Finder>[
+                  shuffleButton,
+                  seekBackButton,
+                  pauseButton,
+                  seekForwardButton,
+                  repeatButton,
+                ];
+
+                for (final finder in primaryFinders) {
+                  expect(finder, findsOneWidget);
+                }
+
+                // Verify heroPrimary, directional micro-motion & haptic eligibility.
+                expect(
+                  tester
+                      .widget<PocketPodTransportButton>(shuffleButton)
+                      .enableHaptics,
+                  isFalse,
+                );
+                expect(
+                  tester
+                      .widget<PocketPodTransportButton>(seekBackButton)
                       .motion,
                   TransportButtonMotion.seekBackward,
                 );
                 expect(
                   tester
-                      .widget<PocketPodTransportButton>(orderedFinders[2])
+                      .widget<PocketPodTransportButton>(pauseButton)
                       .heroPrimary,
                   isTrue,
                 );
                 expect(
                   tester
-                      .widget<PocketPodTransportButton>(orderedFinders[3])
+                      .widget<PocketPodTransportButton>(seekForwardButton)
                       .motion,
                   TransportButtonMotion.seekForward,
                 );
                 expect(
                   tester
-                      .widget<PocketPodTransportButton>(orderedFinders[4])
-                      .motion,
-                  TransportButtonMotion.skipNext,
+                      .widget<PocketPodTransportButton>(repeatButton)
+                      .enableHaptics,
+                  isFalse,
                 );
 
-                // Verify exact left-to-right dx ordering, horizontal alignment, and viewport bounds.
-                final rects = orderedFinders
+                // Verify Scrubber Row geometry & placement strictly above primary bar.
+                final prevRect = tester.getRect(prevButton);
+                final scrubberRect = tester.getRect(scrubber);
+                final nextRect = tester.getRect(nextButton);
+                final primaryRects = primaryFinders
                     .map(tester.getRect)
                     .toList(growable: false);
-                for (var i = 0; i < rects.length; i++) {
-                  expect(rects[i].left, greaterThanOrEqualTo(0.0));
-                  expect(rects[i].right, lessThanOrEqualTo(390.0));
-                  expect(rects[i].top, greaterThanOrEqualTo(0.0));
-                  expect(rects[i].bottom, lessThanOrEqualTo(844.0));
+                final pauseRect = primaryRects[2];
+
+                for (final rect in <Rect>[prevRect, scrubberRect, nextRect]) {
+                  expect(rect.left, greaterThanOrEqualTo(0.0));
+                  expect(rect.right, lessThanOrEqualTo(390.0));
+                  expect(rect.top, greaterThanOrEqualTo(0.0));
+                  expect(rect.bottom, lessThanOrEqualTo(844.0));
+                }
+                expect(prevRect.center.dx, lessThan(scrubberRect.center.dx));
+                expect(scrubberRect.center.dx, lessThan(nextRect.center.dx));
+                expect(
+                  (prevRect.center.dy - scrubberRect.center.dy).abs(),
+                  lessThan(4.0),
+                );
+                expect(
+                  (nextRect.center.dy - scrubberRect.center.dy).abs(),
+                  lessThan(4.0),
+                );
+                expect(prevRect.center.dy, lessThan(pauseRect.center.dy));
+                expect(scrubberRect.center.dy, lessThan(pauseRect.center.dy));
+                expect(nextRect.center.dy, lessThan(pauseRect.center.dy));
+
+                // Verify Primary Transport Bar exact left-to-right dx ordering,
+                // horizontal alignment, and 390×844 viewport bounds.
+                for (var i = 0; i < primaryRects.length; i++) {
+                  expect(primaryRects[i].left, greaterThanOrEqualTo(0.0));
+                  expect(primaryRects[i].right, lessThanOrEqualTo(390.0));
+                  expect(primaryRects[i].top, greaterThanOrEqualTo(0.0));
+                  expect(primaryRects[i].bottom, lessThanOrEqualTo(844.0));
                   expect(
-                    (rects[i].center.dy - rects[2].center.dy).abs(),
+                    (primaryRects[i].center.dy - pauseRect.center.dy).abs(),
                     lessThan(2.0),
                   );
                   if (i > 0) {
                     expect(
-                      rects[i - 1].center.dx,
-                      lessThan(rects[i].center.dx),
+                      primaryRects[i - 1].center.dx,
+                      lessThan(primaryRects[i].center.dx),
                       reason:
-                          'Transport control ${i - 1} must lie strictly left of control $i',
+                          'Primary transport control ${i - 1} must lie strictly left of control $i',
                     );
                   }
                 }
 
-                // Tap each primary transport button and verify interactive response.
+                // Tap every transport button and verify interactive response
+                // (use timed pump instead of pumpAndSettle while VinylTurntableArtwork spins).
                 expect(
                   harness.audioController.currentState.currentTrack?.title,
                   'Digital Love',
@@ -861,24 +963,24 @@ void main() {
                 );
 
                 // 1. Seek forward 10s: 75s -> 85s.
-                await tester.tap(orderedFinders[3]);
-                await tester.pumpAndSettle();
+                await tester.tap(seekForwardButton);
+                await tester.pump(const Duration(milliseconds: 200));
                 expect(
                   harness.audioController.currentState.position,
                   const Duration(seconds: 85),
                 );
 
                 // 2. Seek back 10s: 85s -> 75s.
-                await tester.tap(orderedFinders[1]);
-                await tester.pumpAndSettle();
+                await tester.tap(seekBackButton);
+                await tester.pump(const Duration(milliseconds: 200));
                 expect(
                   harness.audioController.currentState.position,
                   const Duration(seconds: 75),
                 );
 
                 // 3. Pause -> switches center button to Play (matching paused lock screen control).
-                await tester.tap(orderedFinders[2]);
-                await tester.pumpAndSettle();
+                await tester.tap(pauseButton);
+                await tester.pump(const Duration(milliseconds: 200));
                 expect(harness.audioController.currentState.isPlaying, isFalse);
 
                 final lockControlsPaused =
@@ -894,13 +996,50 @@ void main() {
 
                 // 4. Play -> resumes playback & switches back to Pause.
                 await tester.tap(playButton);
-                await tester.pumpAndSettle();
+                await tester.pump(const Duration(milliseconds: 200));
                 expect(harness.audioController.currentState.isPlaying, isTrue);
                 expect(findTransportButtonByTooltip('Pause'), findsOneWidget);
 
-                // 5. Next track -> advances to Harder, Better, Faster, Stronger (pos 0s).
-                await tester.tap(orderedFinders[4]);
-                await tester.pumpAndSettle();
+                // 5. Shuffle toggle on primary bar -> On, then back Off.
+                await tester.tap(shuffleButton);
+                await tester.pump(const Duration(milliseconds: 200));
+                expect(
+                  harness.audioController.currentState.shuffleEnabled,
+                  isTrue,
+                );
+                final shuffleOnButton =
+                    findTransportButtonByTooltip('Shuffle On');
+                expect(shuffleOnButton, findsOneWidget);
+                await tester.tap(shuffleOnButton);
+                await tester.pump(const Duration(milliseconds: 200));
+                expect(
+                  harness.audioController.currentState.shuffleEnabled,
+                  isFalse,
+                );
+
+                // 6. Repeat cycle on primary bar -> All -> One -> Off.
+                await tester.tap(repeatButton);
+                await tester.pump(const Duration(milliseconds: 200));
+                expect(
+                  harness.audioController.currentState.repeatMode,
+                  PlaybackRepeatMode.all,
+                );
+                await tester.tap(findTransportButtonByTooltip('Repeat All'));
+                await tester.pump(const Duration(milliseconds: 200));
+                expect(
+                  harness.audioController.currentState.repeatMode,
+                  PlaybackRepeatMode.one,
+                );
+                await tester.tap(findTransportButtonByTooltip('Repeat One'));
+                await tester.pump(const Duration(milliseconds: 200));
+                expect(
+                  harness.audioController.currentState.repeatMode,
+                  PlaybackRepeatMode.off,
+                );
+
+                // 7. Next track (scrubber row) -> Harder, Better, Faster, Stronger (pos 0s).
+                await tester.tap(nextButton);
+                await tester.pump(const Duration(milliseconds: 200));
                 expect(
                   harness.audioController.currentState.currentTrack?.title,
                   'Harder, Better, Faster, Stronger',
@@ -910,9 +1049,9 @@ void main() {
                   Duration.zero,
                 );
 
-                // 6. Previous track (from pos 0s) -> returns to Digital Love.
-                await tester.tap(orderedFinders[0]);
-                await tester.pumpAndSettle();
+                // 8. Previous track (scrubber row, from pos 0s) -> returns to Digital Love.
+                await tester.tap(prevButton);
+                await tester.pump(const Duration(milliseconds: 200));
                 expect(
                   harness.audioController.currentState.currentTrack?.title,
                   'Digital Love',
@@ -981,7 +1120,7 @@ void main() {
 
                 // Interactive tap checks on MiniPlayerBar circular buttons.
                 await tester.tap(pauseButton);
-                await tester.pumpAndSettle();
+                await tester.pump(const Duration(milliseconds: 250));
                 expect(harness.audioController.currentState.isPlaying, isFalse);
 
                 final playButton = findTransportButtonByTooltip(
@@ -990,18 +1129,18 @@ void main() {
                 );
                 expect(playButton, findsOneWidget);
                 await tester.tap(playButton);
-                await tester.pumpAndSettle();
+                await tester.pump(const Duration(milliseconds: 250));
                 expect(harness.audioController.currentState.isPlaying, isTrue);
 
                 await tester.tap(nextButton);
-                await tester.pumpAndSettle();
+                await tester.pump(const Duration(milliseconds: 250));
                 expect(
                   harness.audioController.currentState.currentTrack?.title,
                   'Harder, Better, Faster, Stronger',
                 );
 
                 await tester.tap(prevButton);
-                await tester.pumpAndSettle();
+                await tester.pump(const Duration(milliseconds: 250));
                 expect(
                   harness.audioController.currentState.currentTrack?.title,
                   'Digital Love',
@@ -1094,7 +1233,8 @@ void main() {
             expect(miniTitle, findsOneWidget);
 
             await tester.tap(miniTitle);
-            await tester.pumpAndSettle();
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 400));
 
             expect(find.byType(NowPlayingScreen), findsOneWidget);
             expect(find.text('Digital Love'), findsOneWidget);

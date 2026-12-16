@@ -130,7 +130,12 @@ class SettingsController extends Notifier<AppSettings> {
   }
 
   Future<void> setDemoLibraryEnabled(bool enabled) async {
-    await _mutate((s) => s.copyWith(demoLibraryEnabled: enabled));
+    await _mutate(
+      (s) => s.copyWith(
+        demoLibraryEnabled: enabled,
+        hasCompletedInitialDemoSeed: true,
+      ),
+    );
     final scanner = _tryReadLibraryScanner();
     if (scanner != null) {
       await scanner.seedDemoLibraryIfNeeded(demoEnabled: enabled);
@@ -141,6 +146,21 @@ class SettingsController extends Notifier<AppSettings> {
       }
     }
     ref.read(libraryRevisionProvider.notifier).state++;
+  }
+
+  Future<void> setRememberTrackPosition(bool enabled) async {
+    final updated = await _mutate(
+      (s) => s.copyWith(rememberTrackPosition: enabled),
+    );
+    await _syncAudioSettings(updated);
+  }
+
+  Future<void> setHapticFeedbackEnabled(bool enabled) async {
+    await _mutate((s) => s.copyWith(hapticFeedbackEnabled: enabled));
+  }
+
+  Future<void> setHapticIntensity(HapticIntensity intensity) async {
+    await _mutate((s) => s.copyWith(hapticIntensity: intensity));
   }
 
   Future<void> setEqEnabled(bool enabled) async {

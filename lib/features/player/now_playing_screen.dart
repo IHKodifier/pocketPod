@@ -9,13 +9,22 @@ import '../../core/providers/app_providers.dart';
 import '../../core/theme/theme.dart';
 import '../../core/widgets/widgets.dart';
 
-/// Full-screen Now Playing player matching Stitch `Now Playing 2026` in both
-/// Daylight and immersive Smoked Charcoal (`#0E0F13`) themes.
+/// Full-screen Now Playing player strictly matching Stitch `Now Playing 2026`
+/// in both Daylight and immersive Smoked Charcoal (`#0E0F13`) themes.
 ///
-/// High-frequency playback position ticks are isolated inside
-/// [_NowPlayingScrubberSection] so the ambient backdrop, hero album artwork,
-/// mirror reflection, and transport controls never rebuild 5×/second while
-/// audio plays.
+/// Features:
+/// - Option A continuous circular spinning vinyl turntable
+///   ([VinylTurntableArtwork]) isolated inside a [RepaintBoundary]
+/// - Horizontal news-ticker [MarqueeText] for long track titles & artist/album
+/// - Exact Stitch Scrubber Row: `[Previous 36dp] · [ZoomLensScrubber] · [Next 36dp]`
+///   with tabular elapsed & remaining timestamps beneath
+/// - Exact Stitch Primary Media Controls Bar:
+///   `[Shuffle 42dp] · [Seek -Ns 52dp] · [Play/Pause 68dp] · [Seek +Ns 52dp] · [Repeat 42dp]`
+/// - Configurable media haptics (`Off / Low / Mid / High`) applied ONLY to
+///   media controls (`Previous`, `Next`, `Seek -Ns`, `Seek +Ns`, `Play/Pause`)
+/// - High-frequency 5Hz position ticks isolated inside
+///   [_NowPlayingScrubberSection] so artwork, marquee, and primary controls
+///   never rebuild while audio plays.
 class NowPlayingScreen extends ConsumerStatefulWidget {
   const NowPlayingScreen({super.key});
 
@@ -587,13 +596,13 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
       builder: (context, constraints) {
         final maxWidth = constraints.maxWidth;
         final maxHeight = constraints.maxHeight;
-        final isCompactHeight = maxHeight < 620;
-        final artSize = math
+        final isCompactHeight = maxHeight < 580;
+        final discSize = math
             .min(
-              256.0,
-              math.min(maxWidth - 72, maxHeight * 0.37),
+              252.0,
+              math.min(maxWidth - 76, maxHeight * 0.36),
             )
-            .clamp(156.0, 256.0);
+            .clamp(156.0, 252.0);
 
         final stageContent = Padding(
           padding: const EdgeInsets.fromLTRB(
@@ -607,40 +616,21 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                 ? MainAxisAlignment.start
                 : MainAxisAlignment.spaceBetween,
             children: [
-              // Hero Artwork + Mirror Reflection (isolated in RepaintBoundary)
-              RepaintBoundary(
-                child: GestureDetector(
-                  onVerticalDragEnd: (details) {
-                    if ((details.primaryVelocity ?? 0) > 420) {
-                      _handleBack(context);
-                    }
-                  },
-                  child: AlbumArtwork(
-                    artworkPath: track.artworkPath,
-                    artworkBytes: track.artworkBytes,
-                    title: track.album,
-                    artist: track.artist,
-                    size: artSize,
-                    borderRadius: PocketPodRadii.artLg,
-                    showReflection: true,
-                    reflectionHeight: 28,
-                    showShadow: true,
-                    hiResBadge:
-                        track.isHiRes ? '${track.bitDepth ?? 24}-BIT' : null,
-                  ),
-                ),
+              // 1. Hero Vinyl Turntable (isolated RepaintBoundary & narrow isPlaying selector)
+              _NowPlayingTurntableHero(
+                track: track,
+                size: discSize,
+                onSwipeDownDismiss: () => _handleBack(context),
               ),
 
-              if (isCompactHeight) const SizedBox(height: 8),
+              if (isCompactHeight) const SizedBox(height: 10),
 
-              // Track Title & Subtitle
+              // 2. Track Title & Artist — Album (Horizontal News-Ticker Marquee when long)
               Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
+                  MarqueeText(
                     track.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.center,
                     style: PocketPodTypography.detailTitle(
                       color: colors.textPrimary,
@@ -655,10 +645,8 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                         horizontal: 8,
                         vertical: 2,
                       ),
-                      child: Text(
+                      child: MarqueeText(
                         '${track.artist} — ${track.album}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
                         style: PocketPodTypography.bodyMedium(
                           color: colors.textSecondary,
@@ -670,29 +658,25 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                 ],
               ),
 
-              if (isCompactHeight) const SizedBox(height: 12),
+              if (isCompactHeight) const SizedBox(height: 14),
 
-              // Full-Width Scrubber + Tabular Timestamps (isolated high-frequency Consumer)
+              // 3. EXACT Stitch Scrubber Row: [Previous 36dp] · [ZoomLensScrubber] · [Next 36dp]
+              //    with tabular elapsed & remaining timestamps beneath
               _NowPlayingScrubberSection(trackDuration: track.duration),
 
-              if (isCompactHeight) const SizedBox(height: 12),
+              if (isCompactHeight) const SizedBox(height: 14),
 
-              // Primary 5-Button Transport Row (1:1 Lock Screen parity: Prev · Back · Play/Pause · Fwd · Next)
-              const _NowPlayingTransportRow(),
+              // 4. EXACT Stitch Primary Media Controls Bar:
+              //    [Shuffle 42dp] · [Seek -Ns 52dp] · [Play/Pause 68dp] · [Seek +Ns 52dp] · [Repeat 42dp]
+              const _NowPlayingPrimaryControlsRow(),
 
-              if (isCompactHeight) const SizedBox(height: 12),
+              if (isCompactHeight) const SizedBox(height: 14),
 
-              // Secondary Row: Shuffle · Equalizer · Add to Playlist · Repeat
-              _NowPlayingSecondaryRow(
-                onOpenEqualizer: () => context.push('/equalizer'),
-                onAddToPlaylist: () => _showAddToPlaylistSheet(track),
-              ),
-
-              if (isCompactHeight) const SizedBox(height: 12),
-
-              // Volume Slider & Audio Output Device Pill
+              // 5. Volume Slider + Output Device Pill (with subtle EQ & Add-to-Playlist icons)
               _NowPlayingVolumeSection(
                 onOpenAudioOutputSheet: _showAudioOutputSheet,
+                onOpenEqualizer: () => context.push('/equalizer'),
+                onAddToPlaylist: () => _showAddToPlaylistSheet(track),
               ),
             ],
           ),
@@ -707,9 +691,50 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
   }
 }
 
-/// Isolated scrubber + timestamp section subscribing only to playback
-/// `(position, bufferedPosition, duration)` so 5Hz progress ticks never
-/// trigger rebuilds on artwork, ambient glow, or transport buttons.
+/// Isolated vinyl turntable hero subscribing ONLY to `isPlaying` so 5Hz
+/// position ticks never trigger rebuilds on the spinning disc.
+class _NowPlayingTurntableHero extends ConsumerWidget {
+  const _NowPlayingTurntableHero({
+    required this.track,
+    required this.size,
+    required this.onSwipeDownDismiss,
+  });
+
+  final Track track;
+  final double size;
+  final VoidCallback onSwipeDownDismiss;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isPlaying = ref.watch(
+      currentPlaybackStateProvider.select((s) => s.isPlaying),
+    );
+
+    return GestureDetector(
+      onVerticalDragEnd: (details) {
+        if ((details.primaryVelocity ?? 0) > 420) {
+          onSwipeDownDismiss();
+        }
+      },
+      child: VinylTurntableArtwork(
+        artworkPath: track.artworkPath,
+        artworkBytes: track.artworkBytes,
+        title: track.album,
+        artist: track.artist,
+        size: size,
+        isPlaying: isPlaying,
+        hiResBadge: track.isHiRes ? '${track.bitDepth ?? 24}-BIT' : null,
+      ),
+    );
+  }
+}
+
+/// Isolated Stitch Scrubber Row subscribing only to `(position, duration)` so
+/// 5Hz progress ticks never rebuild artwork, marquee, or primary controls.
+///
+/// Exact Stitch placement:
+/// `[Previous Track 36dp] · [Expanded ZoomLensScrubber] · [Next Track 36dp]`
+/// with tabular elapsed & remaining timestamps aligned to the scrubber ends.
 class _NowPlayingScrubberSection extends ConsumerStatefulWidget {
   const _NowPlayingScrubberSection({required this.trackDuration});
 
@@ -728,9 +753,9 @@ class _NowPlayingScrubberSectionState
   @override
   Widget build(BuildContext context) {
     final colors = context.pocketPodColors;
-    final (position, _, stateDuration) = ref.watch(
+    final (position, stateDuration) = ref.watch(
       currentPlaybackStateProvider.select(
-        (s) => (s.position, s.bufferedPosition, s.duration),
+        (s) => (s.position, s.duration),
       ),
     );
 
@@ -750,50 +775,44 @@ class _NowPlayingScrubberSectionState
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: 5,
-              activeTrackColor: colors.brandBlueStart,
-              inactiveTrackColor: colors.sliderTrackBg,
-              thumbColor: PocketPodPalette.pureWhite,
-              overlayColor: colors.brandBlueStart.withValues(alpha: 0.16),
-              trackShape: const RoundedRectSliderTrackShape(),
-              thumbShape: const RoundSliderThumbShape(
-                enabledThumbRadius: 8,
-                elevation: 3,
-                pressedElevation: 5,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              const _ScrubberSkipButton(isNext: false),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ZoomLensScrubber(
+                  value: effectiveFraction,
+                  duration: totalDuration,
+                  onChangeStart: (v) {
+                    setState(() {
+                      _isScrubbing = true;
+                      _scrubFraction = v;
+                    });
+                  },
+                  onChanged: (v) {
+                    setState(() {
+                      _isScrubbing = true;
+                      _scrubFraction = v;
+                    });
+                  },
+                  onChangeEnd: (v) {
+                    final target = Duration(
+                      milliseconds: (v * totalMs).round(),
+                    );
+                    setState(() {
+                      _isScrubbing = false;
+                    });
+                    ref.read(audioControllerProvider).seek(target);
+                  },
+                ),
               ),
-              overlayShape: const RoundSliderOverlayShape(
-                overlayRadius: 15,
-              ),
-            ),
-            child: Slider(
-              value: effectiveFraction,
-              onChangeStart: (v) {
-                setState(() {
-                  _isScrubbing = true;
-                  _scrubFraction = v;
-                });
-              },
-              onChanged: (v) {
-                setState(() {
-                  _isScrubbing = true;
-                  _scrubFraction = v;
-                });
-              },
-              onChangeEnd: (v) {
-                final target = Duration(
-                  milliseconds: (v * totalMs).round(),
-                );
-                setState(() {
-                  _isScrubbing = false;
-                });
-                ref.read(audioControllerProvider).seek(target);
-              },
-            ),
+              const SizedBox(width: 8),
+              const _ScrubberSkipButton(isNext: true),
+            ],
           ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 52),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -825,44 +844,108 @@ class _NowPlayingScrubberSectionState
   }
 }
 
-/// Primary 5-button transport row matching the Android lock screen sequence
-/// 1:1 from left to right:
-/// `[Skip Previous, Seek Back Ns, Play / Pause, Seek Forward Ns, Skip Next]`.
-class _NowPlayingTransportRow extends ConsumerWidget {
-  const _NowPlayingTransportRow();
+/// Circular `36 dp` Previous / Next Track button flanking [ZoomLensScrubber].
+/// Declared const so parent 5Hz scrubber rebuilds skip rebuilding these buttons.
+class _ScrubberSkipButton extends ConsumerWidget {
+  const _ScrubberSkipButton({required this.isNext});
+
+  final bool isNext;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final hapticEnabled = ref.watch(
+      settingsControllerProvider.select((s) => s.hapticFeedbackEnabled),
+    );
+    final hapticIntensity = ref.watch(
+      settingsControllerProvider.select((s) => s.hapticIntensity),
+    );
+
+    return PocketPodTransportButton(
+      icon: isNext ? Icons.skip_next_rounded : Icons.skip_previous_rounded,
+      size: 36,
+      iconSize: 20,
+      immersive: true,
+      motion: isNext
+          ? TransportButtonMotion.skipNext
+          : TransportButtonMotion.skipPrevious,
+      tooltip: isNext ? 'Next track' : 'Previous track',
+      enableHaptics: true,
+      hapticEnabled: hapticEnabled,
+      hapticIntensity: hapticIntensity,
+      onTap: () {
+        final audio = ref.read(audioControllerProvider);
+        if (isNext) {
+          audio.skipToNext();
+        } else {
+          audio.skipToPrevious();
+        }
+      },
+    );
+  }
+}
+
+/// Exact Stitch `Now Playing 2026` Primary Media Controls Bar:
+/// `[Shuffle 42dp] · [Seek -Ns 52dp] · [Play/Pause 68dp Apple Blue] · [Seek +Ns 52dp] · [Repeat 42dp]`.
+///
+/// Configurable media haptics apply ONLY to `Seek -Ns`, `Play/Pause`, and
+/// `Seek +Ns` (never to `Shuffle` or `Repeat`).
+class _NowPlayingPrimaryControlsRow extends ConsumerWidget {
+  const _NowPlayingPrimaryControlsRow();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colors = context.pocketPodColors;
     final isPlaying = ref.watch(
       currentPlaybackStateProvider.select((s) => s.isPlaying),
     );
     final isLoading = ref.watch(
       currentPlaybackStateProvider.select((s) => s.isLoading),
     );
+    final shuffleEnabled = ref.watch(
+      currentPlaybackStateProvider.select((s) => s.shuffleEnabled),
+    );
+    final repeatMode = ref.watch(
+      currentPlaybackStateProvider.select((s) => s.repeatMode),
+    );
     final seekStepSeconds = ref.watch(
       settingsControllerProvider.select((s) => s.seekStepSeconds),
     );
+    final hapticEnabled = ref.watch(
+      settingsControllerProvider.select((s) => s.hapticFeedbackEnabled),
+    );
+    final hapticIntensity = ref.watch(
+      settingsControllerProvider.select((s) => s.hapticIntensity),
+    );
+
+    final repeatActive = repeatMode != PlaybackRepeatMode.off;
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        // 1. Skip Previous
+        // 1. Shuffle (42dp circle — NO haptics)
         PocketPodTransportButton(
-          icon: Icons.skip_previous_rounded,
-          size: 46,
-          iconSize: 24,
+          icon: Icons.shuffle_rounded,
+          size: 42,
+          iconSize: 20,
           immersive: true,
-          motion: TransportButtonMotion.skipPrevious,
-          tooltip: 'Previous track',
-          onTap: () => ref.read(audioControllerProvider).skipToPrevious(),
+          active: shuffleEnabled,
+          showActiveDot: shuffleEnabled,
+          iconColor: shuffleEnabled ? null : colors.textSecondary,
+          tooltip: shuffleEnabled ? 'Shuffle On' : 'Shuffle Off',
+          enableHaptics: false,
+          onTap: () => ref.read(audioControllerProvider).toggleShuffle(),
         ),
 
-        // 2. Seek Backward (5 / 10 / 15 / 30s)
+        // 2. Seek Backward -Ns (52dp circle — configurable media haptic)
         PocketPodTransportButton(
-          size: 50,
+          size: 52,
           immersive: true,
           motion: TransportButtonMotion.seekBackward,
           tooltip: 'Seek back ${seekStepSeconds}s',
+          enableHaptics: true,
+          hapticEnabled: hapticEnabled,
+          hapticIntensity: hapticIntensity,
           onTap: () => ref.read(audioControllerProvider).seekBackward(),
           child: _SeekStepGlyph(
             seconds: seekStepSeconds,
@@ -870,11 +953,14 @@ class _NowPlayingTransportRow extends ConsumerWidget {
           ),
         ),
 
-        // 3. Play / Pause Hero CTA
+        // 3. Play / Pause Hero CTA (68dp Apple Blue circle — configurable media haptic)
         PocketPodTransportButton(
           size: 68,
           heroPrimary: true,
           tooltip: isPlaying ? 'Pause' : 'Play',
+          enableHaptics: true,
+          hapticEnabled: hapticEnabled,
+          hapticIntensity: hapticIntensity,
           onTap: () => ref.read(audioControllerProvider).togglePlayPause(),
           child: isLoading
               ? const SizedBox(
@@ -894,12 +980,15 @@ class _NowPlayingTransportRow extends ConsumerWidget {
                 ),
         ),
 
-        // 4. Seek Forward (5 / 10 / 15 / 30s)
+        // 4. Seek Forward +Ns (52dp circle — configurable media haptic)
         PocketPodTransportButton(
-          size: 50,
+          size: 52,
           immersive: true,
           motion: TransportButtonMotion.seekForward,
           tooltip: 'Seek forward ${seekStepSeconds}s',
+          enableHaptics: true,
+          hapticEnabled: hapticEnabled,
+          hapticIntensity: hapticIntensity,
           onTap: () => ref.read(audioControllerProvider).seekForward(),
           child: _SeekStepGlyph(
             seconds: seekStepSeconds,
@@ -907,108 +996,12 @@ class _NowPlayingTransportRow extends ConsumerWidget {
           ),
         ),
 
-        // 5. Skip Next
-        PocketPodTransportButton(
-          icon: Icons.skip_next_rounded,
-          size: 46,
-          iconSize: 24,
-          immersive: true,
-          motion: TransportButtonMotion.skipNext,
-          tooltip: 'Next track',
-          onTap: () => ref.read(audioControllerProvider).skipToNext(),
-        ),
-      ],
-    );
-  }
-}
-
-/// Secondary utility & mode row beneath the primary transport controls:
-/// `[Shuffle, Equalizer, Add to Playlist, Repeat]`.
-class _NowPlayingSecondaryRow extends ConsumerWidget {
-  const _NowPlayingSecondaryRow({
-    required this.onOpenEqualizer,
-    required this.onAddToPlaylist,
-  });
-
-  final VoidCallback onOpenEqualizer;
-  final VoidCallback onAddToPlaylist;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final colors = context.pocketPodColors;
-    final shuffleEnabled = ref.watch(
-      currentPlaybackStateProvider.select((s) => s.shuffleEnabled),
-    );
-    final repeatMode = ref.watch(
-      currentPlaybackStateProvider.select((s) => s.repeatMode),
-    );
-    final eqEnabled = ref.watch(
-      currentEqualizerStateProvider.select((e) => e.enabled),
-    );
-    final eqPresetName = ref.watch(
-      currentEqualizerStateProvider.select((e) => e.presetName),
-    );
-
-    final repeatActive = repeatMode != PlaybackRepeatMode.off;
-
-    return Row(
-      children: [
-        // Shuffle circular toggle
-        PocketPodTransportButton(
-          icon: Icons.shuffle_rounded,
-          size: 40,
-          iconSize: 20,
-          immersive: true,
-          active: shuffleEnabled,
-          showActiveDot: shuffleEnabled,
-          iconColor: shuffleEnabled ? null : colors.textSecondary,
-          tooltip: shuffleEnabled ? 'Shuffle On' : 'Shuffle Off',
-          onTap: () => ref.read(audioControllerProvider).toggleShuffle(),
-        ),
-        const SizedBox(width: 8),
-        // Equalizer & Add to Playlist tactile pills
-        Expanded(
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Flexible(
-                child: PocketPodChip(
-                  label: eqEnabled ? 'EQ · $eqPresetName' : 'EQ',
-                  leadingIcon: Icons.graphic_eq_rounded,
-                  primary: eqEnabled,
-                  immersive: !eqEnabled,
-                  height: 32,
-                  horizontalPadding: 11,
-                  iconSize: 15,
-                  fontSize: 11.5,
-                  tooltip: 'Equalizer',
-                  onTap: onOpenEqualizer,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Flexible(
-                child: PocketPodChip(
-                  label: 'Add to Playlist',
-                  leadingIcon: Icons.playlist_add_rounded,
-                  immersive: true,
-                  height: 32,
-                  horizontalPadding: 11,
-                  iconSize: 15,
-                  fontSize: 11.5,
-                  tooltip: 'Add to On-The-Go or Playlist',
-                  onTap: onAddToPlaylist,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 8),
-        // Repeat circular cycle toggle (off / all / one)
+        // 5. Repeat Cycle (42dp circle — NO haptics)
         PocketPodTransportButton(
           icon: repeatMode == PlaybackRepeatMode.one
               ? Icons.repeat_one_rounded
               : Icons.repeat_rounded,
-          size: 40,
+          size: 42,
           iconSize: 20,
           immersive: true,
           active: repeatActive,
@@ -1020,6 +1013,7 @@ class _NowPlayingSecondaryRow extends ConsumerWidget {
             PlaybackRepeatMode.all => 'Repeat All',
             PlaybackRepeatMode.one => 'Repeat One',
           },
+          enableHaptics: false,
           onTap: () => ref.read(audioControllerProvider).cycleRepeatMode(),
         ),
       ],
@@ -1028,11 +1022,17 @@ class _NowPlayingSecondaryRow extends ConsumerWidget {
 }
 
 /// Isolated volume slider & output device pill subscribing only to
-/// `(volume, outputDeviceLabel)`.
+/// `(volume, outputDeviceLabel, eqEnabled)`.
 class _NowPlayingVolumeSection extends ConsumerStatefulWidget {
-  const _NowPlayingVolumeSection({required this.onOpenAudioOutputSheet});
+  const _NowPlayingVolumeSection({
+    required this.onOpenAudioOutputSheet,
+    required this.onOpenEqualizer,
+    required this.onAddToPlaylist,
+  });
 
   final VoidCallback onOpenAudioOutputSheet;
+  final VoidCallback onOpenEqualizer;
+  final VoidCallback onAddToPlaylist;
 
   @override
   ConsumerState<_NowPlayingVolumeSection> createState() =>
@@ -1052,71 +1052,103 @@ class _NowPlayingVolumeSectionState
     final outputDeviceLabel = ref.watch(
       currentPlaybackStateProvider.select((s) => s.outputDeviceLabel),
     );
+    final eqEnabled = ref.watch(
+      currentEqualizerStateProvider.select((e) => e.enabled),
+    );
 
     final effectiveVolume = (_dragVolume ?? volume).clamp(0.0, 1.0);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          children: [
-            Icon(
-              Icons.volume_down_rounded,
-              size: 18,
-              color: colors.textSecondary,
-            ),
-            Expanded(
-              child: SliderTheme(
-                data: SliderTheme.of(context).copyWith(
-                  trackHeight: 4,
-                  activeTrackColor: colors.brandBlueStart,
-                  inactiveTrackColor: colors.sliderTrackBg,
-                  thumbColor: PocketPodPalette.pureWhite,
-                  overlayColor: colors.brandBlueStart.withValues(alpha: 0.14),
-                  trackShape: const RoundedRectSliderTrackShape(),
-                  thumbShape: const RoundSliderThumbShape(
-                    enabledThumbRadius: 7,
-                    elevation: 2.5,
-                    pressedElevation: 4,
+        SizedBox(
+          height: 34,
+          child: Row(
+            children: [
+              Icon(
+                Icons.volume_down_rounded,
+                size: 18,
+                color: colors.textSecondary,
+              ),
+              Expanded(
+                child: SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 4,
+                    activeTrackColor: colors.brandBlueStart,
+                    inactiveTrackColor: colors.sliderTrackBg,
+                    thumbColor: PocketPodPalette.pureWhite,
+                    overlayColor: colors.brandBlueStart.withValues(alpha: 0.14),
+                    trackShape: const RoundedRectSliderTrackShape(),
+                    thumbShape: const RoundSliderThumbShape(
+                      enabledThumbRadius: 7,
+                      elevation: 2.5,
+                      pressedElevation: 4,
+                    ),
+                    overlayShape: const RoundSliderOverlayShape(
+                      overlayRadius: 14,
+                    ),
                   ),
-                  overlayShape: const RoundSliderOverlayShape(
-                    overlayRadius: 14,
+                  child: Slider(
+                    value: effectiveVolume,
+                    onChanged: (value) {
+                      setState(() => _dragVolume = value);
+                      ref.read(audioControllerProvider).setVolume(value);
+                    },
+                    onChangeEnd: (value) {
+                      setState(() => _dragVolume = null);
+                      ref.read(audioControllerProvider).setVolume(value);
+                    },
                   ),
-                ),
-                child: Slider(
-                  value: effectiveVolume,
-                  onChanged: (value) {
-                    setState(() => _dragVolume = value);
-                    ref.read(audioControllerProvider).setVolume(value);
-                  },
-                  onChangeEnd: (value) {
-                    setState(() => _dragVolume = null);
-                    ref.read(audioControllerProvider).setVolume(value);
-                  },
                 ),
               ),
+              Icon(
+                Icons.volume_up_rounded,
+                size: 18,
+                color: colors.textSecondary,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            PocketPodChip.icon(
+              icon: Icons.graphic_eq_rounded,
+              size: 30,
+              iconSize: 16,
+              primary: eqEnabled,
+              immersive: !eqEnabled,
+              tooltip: 'Equalizer',
+              onTap: widget.onOpenEqualizer,
             ),
-            Icon(
-              Icons.volume_up_rounded,
-              size: 18,
-              color: colors.textSecondary,
+            const SizedBox(width: 8),
+            Flexible(
+              child: PocketPodChip(
+                label: outputDeviceLabel,
+                leadingWidget: Icon(
+                  Icons.headphones_rounded,
+                  size: 15,
+                  color: colors.brandBlueStart,
+                ),
+                immersive: true,
+                height: 30,
+                horizontalPadding: 12,
+                fontSize: 11,
+                tooltip: 'Audio output & DSP info',
+                onTap: widget.onOpenAudioOutputSheet,
+              ),
+            ),
+            const SizedBox(width: 8),
+            PocketPodChip.icon(
+              icon: Icons.playlist_add_rounded,
+              size: 30,
+              iconSize: 17,
+              immersive: true,
+              tooltip: 'Add to Playlist',
+              onTap: widget.onAddToPlaylist,
             ),
           ],
-        ),
-        const SizedBox(height: 6),
-        PocketPodChip(
-          label: outputDeviceLabel,
-          leadingWidget: Icon(
-            Icons.headphones_rounded,
-            size: 15,
-            color: colors.brandBlueStart,
-          ),
-          immersive: true,
-          height: 30,
-          horizontalPadding: 12,
-          fontSize: 11,
-          tooltip: 'Audio output & DSP info',
-          onTap: widget.onOpenAudioOutputSheet,
         ),
       ],
     );
@@ -1150,7 +1182,7 @@ class _SeekStepGlyph extends StatelessWidget {
     if (standardIcon != null) {
       return Icon(
         standardIcon,
-        size: 27,
+        size: 28,
         color: colors.textPrimary,
       );
     }
@@ -1163,7 +1195,7 @@ class _SeekStepGlyph extends StatelessWidget {
         children: [
           Icon(
             forward ? Icons.refresh_rounded : Icons.replay_rounded,
-            size: 27,
+            size: 28,
             color: colors.textPrimary,
           ),
           Padding(

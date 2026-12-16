@@ -7,6 +7,7 @@ import '../../core/models/models.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/theme.dart';
 import '../../core/widgets/widgets.dart';
+import '../../data/demo/demo.dart';
 
 /// Watched Folders management screen matching Stitch `Watched Folders 2026`.
 ///
@@ -190,7 +191,22 @@ class _WatchedFoldersScreenState extends ConsumerState<WatchedFoldersScreen> {
     if (confirmed != true || !mounted) return;
 
     try {
-      await ref.read(libraryRepositoryProvider).removeWatchedFolder(folder.id);
+      final repo = ref.read(libraryRepositoryProvider);
+      await repo.removeWatchedFolder(folder.id);
+
+      // Keep Settings Hub's Demo Library toggle synced when the user removes
+      // the last demo watched folder without deleting any real user folders.
+      final remainingFolders = await repo.getWatchedFolders();
+      final hasRemainingDemoFolder = remainingFolders.any(
+        (f) => DemoLibrarySeeder.demoFolderIds.contains(f.id),
+      );
+      if (!hasRemainingDemoFolder &&
+          ref.read(settingsControllerProvider).demoLibraryEnabled) {
+        await ref
+            .read(settingsControllerProvider.notifier)
+            .setDemoLibraryEnabled(false);
+      }
+
       if (mounted) {
         ref.read(libraryRevisionProvider.notifier).state++;
       }

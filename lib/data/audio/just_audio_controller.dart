@@ -25,6 +25,8 @@ class JustAudioController implements AudioController {
     PocketPodAudioHandler? audioHandler,
     this._onTrackPlayed,
     this._onEqualizerChanged,
+    this._onSaveTrackPosition,
+    this._loadTrackPosition,
     this._playCountThreshold = const Duration(seconds: 5),
     this._useAudioService = true,
   }) : _injectedHandler = audioHandler;
@@ -32,6 +34,8 @@ class JustAudioController implements AudioController {
   final PocketPodAudioHandler? _injectedHandler;
   final OnTrackPlayedCallback? _onTrackPlayed;
   final EqualizerChangedCallback? _onEqualizerChanged;
+  final SaveTrackPositionCallback? _onSaveTrackPosition;
+  final LoadTrackPositionCallback? _loadTrackPosition;
   final Duration _playCountThreshold;
   final bool _useAudioService;
 
@@ -48,6 +52,7 @@ class JustAudioController implements AudioController {
 
   bool _initialized = false;
   bool _disposed = false;
+  bool _rememberTrackPosition = true;
   Future<void>? _initializingFuture;
 
   // Play-count tracking state
@@ -65,6 +70,10 @@ class JustAudioController implements AudioController {
 
   /// Active audio handler after [initialize] completes.
   PocketPodAudioHandler? get audioHandler => _handler;
+
+  /// Whether per-track playback position resume is currently enabled.
+  bool get rememberTrackPosition =>
+      _handler?.rememberTrackPosition ?? _rememberTrackPosition;
 
   @override
   Stream<PlaybackStateSnapshot> get playbackStateStream =>
@@ -117,6 +126,10 @@ class JustAudioController implements AudioController {
 
   Future<PocketPodAudioHandler> _createOrInitHandler() async {
     if (_injectedHandler != null) {
+      _injectedHandler.configurePositionPersistence(
+        onSaveTrackPosition: _onSaveTrackPosition,
+        loadTrackPosition: _loadTrackPosition,
+      );
       return _injectedHandler;
     }
 
@@ -130,6 +143,8 @@ class JustAudioController implements AudioController {
         final handler = await AudioService.init<PocketPodAudioHandler>(
           builder: () => PocketPodAudioHandler(
             onEqualizerChanged: _onEqualizerChanged,
+            onSaveTrackPosition: _onSaveTrackPosition,
+            loadTrackPosition: _loadTrackPosition,
           ),
           config: const AudioServiceConfig(
             androidNotificationChannelId: 'com.pocketpod.audio.channel',
@@ -151,7 +166,11 @@ class JustAudioController implements AudioController {
       }
     }
 
-    return PocketPodAudioHandler(onEqualizerChanged: _onEqualizerChanged);
+    return PocketPodAudioHandler(
+      onEqualizerChanged: _onEqualizerChanged,
+      onSaveTrackPosition: _onSaveTrackPosition,
+      loadTrackPosition: _loadTrackPosition,
+    );
   }
 
   void _subscribeToHandler(PocketPodAudioHandler handler) {
@@ -515,6 +534,7 @@ class JustAudioController implements AudioController {
   @override
   Future<void> applySettings(AppSettings settings) async {
     if (_disposed) return;
+    _rememberTrackPosition = settings.rememberTrackPosition;
     if (!_initialized) {
       _pendingSettings = settings;
       _currentEqualizerState = EqualizerState.defaultFiveBand(

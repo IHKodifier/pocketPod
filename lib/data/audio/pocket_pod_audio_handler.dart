@@ -18,24 +18,47 @@ typedef EqualizerChangedCallback = FutureOr<void> Function(
   EqualizerState state,
 );
 
+/// Callback invoked to persist a track's playback position in milliseconds.
+typedef SaveTrackPositionCallback = Future<void> Function(
+  String trackId,
+  int positionMs,
+);
+
+/// Callback invoked to load a track's last saved playback position in ms.
+typedef LoadTrackPositionCallback = Future<int> Function(String trackId);
+
 /// Background-capable audio handler bridging `just_audio`, `audio_service`,
 /// `audio_session`, and Android's 5-band hardware `AndroidEqualizer`.
 ///
 /// Supports seamless gapless queues mixing local filesystem tracks
 /// (`AudioSource.file`) and bundled demo assets (`AudioSource.asset`), OS media
 /// controls (lockscreen, notification shade, Bluetooth), audio focus
-/// interruptions / becoming-noisy handling, ReplayGain normalization, and live
-/// 5-band hardware EQ on Android with virtual state mirroring elsewhere.
+/// interruptions / becoming-noisy handling, ReplayGain normalization, per-track
+/// playback position resume, and live 5-band hardware EQ on Android with
+/// virtual state mirroring elsewhere.
 class PocketPodAudioHandler extends BaseAudioHandler
     with QueueHandler, SeekHandler {
   static const double _duckedVolumeFactor = 0.3;
   static const Duration _previousTrackRestartThreshold = Duration(seconds: 3);
+  static const Duration _periodicSaveInterval = Duration(seconds: 3);
+  static const int _resumeEndMarginMs = 2000;
+
+  /// Explicit Android 13+ `PlaybackStateCompat.CustomAction` identifier for
+  /// seeking backward by the configured seek step interval.
+  static const String customActionSeekBackward = 'seek_backward';
+
+  /// Explicit Android 13+ `PlaybackStateCompat.CustomAction` identifier for
+  /// seeking forward by the configured seek step interval.
+  static const String customActionSeekForward = 'seek_forward';
 
   PocketPodAudioHandler({
     AudioPlayer? player,
     AndroidEqualizer? androidEqualizer,
     this._onEqualizerChanged,
-  }) {
+    this._onSaveTrackPosition,
+    this._loadTrackPosition,
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now {
     final isAndroid = !kIsWeb && Platform.isAndroid;
     if (player != null) {
       _player = player;
@@ -56,6 +79,9 @@ class PocketPodAudioHandler extends BaseAudioHandler
   late final AudioPlayer _player;
   late final AndroidEqualizer? _androidEqualizer;
   final EqualizerChangedCallback? _onEqualizerChanged;
+  SaveTrackPositionCallback? _onSaveTrackPosition;
+  LoadTrackPositionCallback? _loadTrackPosition;
+  final DateTime Function() _clock;
 
   final List<Track> _tracks = <Track>[];
   final StreamController<EqualizerState> _equalizerController =
@@ -76,13 +102,17 @@ class PocketPodAudioHandler extends BaseAudioHandler
   double _masterVolume = 1.0;
   bool _replayGainEnabled = true;
   bool _gaplessPlayback = true;
+  bool _rememberTrackPosition = true;
   int _seekStepSeconds = 10;
   String _outputDeviceLabel = 'Phone Speaker';
+  DateTime? _lastPeriodicSaveAt;
 
   StreamSubscription<PlaybackEvent>? _playbackEventSub;
   StreamSubscription<bool>? _playingSub;
   StreamSubscription<int?>? _currentIndexSub;
   StreamSubscription<Duration?>? _durationSub;
+  StreamSubscription<Duration>? _positionSub;
+  StreamSubscription<PositionDiscontinuity>? _discontinuitySub;
   StreamSubscription<ProcessingState>? _processingStateSub;
   StreamSubscription<SequenceState>? _sequenceStateSub;
   StreamSubscription<void>? _becomingNoisySub;
@@ -104,8 +134,25 @@ class PocketPodAudioHandler extends BaseAudioHandler
   /// Whether ReplayGain (Sound Check) is currently enabled.
   bool get replayGainEnabled => _replayGainEnabled;
 
+  /// Whether per-track playback position resume is currently enabled.
+  bool get rememberTrackPosition => _rememberTrackPosition;
+
   /// Configured seek step interval in seconds (`5`, `10`, `15`, or `30`).
   int get seekStepSeconds => _seekStepSeconds;
+
+  /// Attaches or updates per-track position persistence callbacks on an
+  /// existing handler instance.
+  void configurePositionPersistence({
+    SaveTrackPositionCallback? onSaveTrackPosition,
+    LoadTrackPositionCallback? loadTrackPosition,
+  }) {
+    if (onSaveTrackPosition != null) {
+      _onSaveTrackPosition = onSaveTrackPosition;
+    }
+    if (loadTrackPosition != null) {
+      _loadTrackPosition = loadTrackPosition;
+    }
+  }
 
   /// User-selected master volume (`0.0..1.0`, independent of ReplayGain/ducking).
   double get masterVolume => _masterVolume;
@@ -325,10 +372,80 @@ class PocketPodAudioHandler extends BaseAudioHandler
       },
       onError: (_) {},
     );
+
+    _positionSub = _player.positionStream.listen(
+      _handlePositionUpdate,
+      onError: (_) {},
+    );
+
+    _discontinuitySub = _player.positionDiscontinuityStream.listen(
+      _handlePositionDiscontinuity,
+      onError: (_) {},
+    );
+  }
+
+  void _handlePositionUpdate(Duration position) {
+    if (_disposed || !_rememberTrackPosition || !_player.playing) return;
+    if (_player.processingState != ProcessingState.ready) return;
+    final track = _currentTrack;
+    if (track == null) return;
+
+    final now = _clock();
+    if (_lastPeriodicSaveAt != null &&
+        now.difference(_lastPeriodicSaveAt!) < _periodicSaveInterval) {
+      return;
+    }
+    _lastPeriodicSaveAt = now;
+    unawaited(_saveTrackPosition(track.id, position.inMilliseconds));
+  }
+
+  void _handlePositionDiscontinuity(PositionDiscontinuity discontinuity) {
+    if (_disposed) return;
+    if (discontinuity.reason != PositionDiscontinuityReason.autoAdvance) {
+      return;
+    }
+    unawaited(_onAutoAdvance(discontinuity));
+  }
+
+  Future<void> _onAutoAdvance(PositionDiscontinuity discontinuity) async {
+    if (_disposed) return;
+
+    final prevIndex = discontinuity.previousEvent.currentIndex;
+    final nextIndex = discontinuity.event.currentIndex;
+
+    if (prevIndex != null && prevIndex >= 0 && prevIndex < _tracks.length) {
+      await _saveTrackPosition(_tracks[prevIndex].id, 0, force: true);
+    }
+
+    if (_disposed ||
+        nextIndex == null ||
+        nextIndex < 0 ||
+        nextIndex >= _tracks.length ||
+        nextIndex == prevIndex) {
+      return;
+    }
+
+    final nextTrack = _tracks[nextIndex];
+    final resumePosition = await _resolveResumePosition(nextTrack);
+    if (_disposed || _player.currentIndex != nextIndex) return;
+
+    _lastPeriodicSaveAt = _clock();
+    if (resumePosition > Duration.zero) {
+      try {
+        await _player.seek(_clampPosition(resumePosition));
+      } catch (_) {
+        // Ignore transient seek failures during natural track auto-advance.
+      }
+    }
   }
 
   Future<void> _handleQueueCompleted() async {
     if (_disposed) return;
+    final finishedTrack = _currentTrack;
+    if (finishedTrack != null) {
+      await _saveTrackPosition(finishedTrack.id, 0, force: true);
+    }
+    _lastPeriodicSaveAt = null;
     try {
       await _player.pause();
       await _player.seek(Duration.zero);
@@ -437,6 +554,8 @@ class PocketPodAudioHandler extends BaseAudioHandler
         ),
         systemActions: const <MediaAction>{
           MediaAction.seek,
+          MediaAction.rewind,
+          MediaAction.fastForward,
           MediaAction.seekForward,
           MediaAction.seekBackward,
           MediaAction.setRepeatMode,
@@ -462,9 +581,13 @@ class PocketPodAudioHandler extends BaseAudioHandler
     );
   }
 
-  /// Builds the exact 5-button Android lock screen / notification transport
-  /// controls matching `NowPlayingScreen` 1:1 from left to right:
+  /// Builds the exact 5-button Android 13+ lock screen / notification transport
+  /// controls matching Stitch `Lock Screen Widget 2026` from left to right:
   /// `[Previous, Seek back Ns, Play/Pause, Seek forward Ns, Next]`.
+  ///
+  /// Uses explicit [MediaControl.custom] (`PlaybackStateCompat.CustomAction`)
+  /// entries for `seek_backward` and `seek_forward` so Android 13+ SystemUI
+  /// renders both seek buttons with PocketPod's exact custom icons.
   static List<MediaControl> buildLockScreenControls({
     required bool playing,
     required int seekStepSeconds,
@@ -478,10 +601,10 @@ class PocketPodAudioHandler extends BaseAudioHandler
         label: 'Previous',
         action: MediaAction.skipToPrevious,
       ),
-      MediaControl(
+      MediaControl.custom(
         androidIcon: 'drawable/ic_pp_replay_$step',
         label: 'Seek back ${step}s',
-        action: MediaAction.rewind,
+        name: customActionSeekBackward,
       ),
       if (playing)
         const MediaControl(
@@ -495,10 +618,10 @@ class PocketPodAudioHandler extends BaseAudioHandler
           label: 'Play',
           action: MediaAction.play,
         ),
-      MediaControl(
+      MediaControl.custom(
         androidIcon: 'drawable/ic_pp_forward_$step',
         label: 'Seek forward ${step}s',
-        action: MediaAction.fastForward,
+        name: customActionSeekForward,
       ),
       const MediaControl(
         androidIcon: 'drawable/ic_pp_skip_next',
@@ -517,6 +640,8 @@ class PocketPodAudioHandler extends BaseAudioHandler
   }) async {
     if (_disposed) return;
 
+    await _saveCurrentTrackPosition();
+
     final playableTracks = <Track>[];
     final sources = <AudioSource>[];
     final mediaItems = <MediaItem>[];
@@ -530,11 +655,19 @@ class PocketPodAudioHandler extends BaseAudioHandler
     }
 
     if (playableTracks.isEmpty) {
-      await clearTrackQueue();
+      await clearTrackQueue(saveCurrentPosition: false);
       return;
     }
 
     final clampedIndex = initialIndex.clamp(0, playableTracks.length - 1);
+    final initialTrack = playableTracks[clampedIndex];
+    final resumePosition = await _resolveResumePosition(initialTrack);
+    if (_disposed) return;
+
+    final initialPosition = initialTrack.durationMs > 0 &&
+            resumePosition > initialTrack.duration
+        ? initialTrack.duration
+        : resumePosition;
 
     _tracks
       ..clear()
@@ -549,7 +682,7 @@ class PocketPodAudioHandler extends BaseAudioHandler
     await _player.setAudioSources(
       sources,
       initialIndex: clampedIndex,
-      initialPosition: Duration.zero,
+      initialPosition: initialPosition,
       preload: true,
     );
 
@@ -557,6 +690,7 @@ class PocketPodAudioHandler extends BaseAudioHandler
       await _player.shuffle();
     }
 
+    _lastPeriodicSaveAt = _clock();
     await _applyEffectiveVolume();
     _broadcastPlaybackState(_player.playbackEvent);
     _notifyStateChanged();
@@ -648,9 +782,13 @@ class PocketPodAudioHandler extends BaseAudioHandler
   }
 
   /// Clears all tracks from the queue and stops playback.
-  Future<void> clearTrackQueue() async {
+  Future<void> clearTrackQueue({bool saveCurrentPosition = true}) async {
     if (_disposed) return;
 
+    if (saveCurrentPosition) {
+      await _saveCurrentTrackPosition();
+    }
+    _lastPeriodicSaveAt = null;
     await _player.stop();
     await _player.clearAudioSources();
     _tracks.clear();
@@ -732,6 +870,7 @@ class PocketPodAudioHandler extends BaseAudioHandler
     _seekStepSeconds = nextStep;
     _gaplessPlayback = settings.gaplessPlayback;
     _replayGainEnabled = settings.replayGainEnabled;
+    _rememberTrackPosition = settings.rememberTrackPosition;
 
     await _applyEffectiveVolume();
     await _updateEqualizerInternal(
@@ -893,6 +1032,7 @@ class PocketPodAudioHandler extends BaseAudioHandler
       // Continue safely on platforms without AudioSession.
     }
     await _applyEffectiveVolume();
+    _lastPeriodicSaveAt = _clock();
     // just_audio's play() Future does not complete until playback pauses/ends,
     // so launch it unawaited after activating session and applying ReplayGain.
     unawaited(_player.play().catchError((Object _) {}));
@@ -902,12 +1042,15 @@ class PocketPodAudioHandler extends BaseAudioHandler
   Future<void> pause() async {
     if (_disposed) return;
     await _player.pause();
+    await _saveCurrentTrackPosition();
   }
 
   @override
   Future<void> stop() async {
     if (_disposed) return;
     _resumeAfterInterruption = false;
+    await _saveCurrentTrackPosition();
+    _lastPeriodicSaveAt = null;
     await _player.stop();
     try {
       final session = await AudioSession.instance;
@@ -923,6 +1066,10 @@ class PocketPodAudioHandler extends BaseAudioHandler
     if (_disposed) return;
     final clamped = _clampPosition(position);
     await _player.seek(clamped);
+    final active = _currentTrack;
+    if (active != null) {
+      await _saveTrackPosition(active.id, clamped.inMilliseconds);
+    }
   }
 
   @override
@@ -940,9 +1087,43 @@ class PocketPodAudioHandler extends BaseAudioHandler
   }
 
   @override
+  Future<dynamic> customAction(
+    String name, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    if (_disposed) return null;
+    switch (name) {
+      case customActionSeekBackward:
+        await rewind();
+        return null;
+      case customActionSeekForward:
+        await fastForward();
+        return null;
+      default:
+        return super.customAction(name, extras);
+    }
+  }
+
+  @override
+  Future<void> onTaskRemoved() async {
+    await _saveCurrentTrackPosition();
+    await super.onTaskRemoved();
+  }
+
+  @override
   Future<void> skipToQueueItem(int index) async {
     if (_disposed || index < 0 || index >= _tracks.length) return;
-    await _player.seek(Duration.zero, index: index);
+    await _saveCurrentTrackPosition();
+    final targetTrack = _tracks[index];
+    final resumePosition = await _resolveResumePosition(targetTrack);
+    if (_disposed || index >= _tracks.length) return;
+
+    final clampedResume = targetTrack.durationMs > 0 &&
+            resumePosition > targetTrack.duration
+        ? targetTrack.duration
+        : resumePosition;
+    await _player.seek(clampedResume, index: index);
+    _lastPeriodicSaveAt = _clock();
     _syncActiveMediaItem(index);
     await _applyEffectiveVolume();
   }
@@ -959,7 +1140,14 @@ class PocketPodAudioHandler extends BaseAudioHandler
       return;
     }
 
+    final nextIndex = _player.nextIndex;
+    if (nextIndex != null && nextIndex >= 0 && nextIndex < _tracks.length) {
+      await skipToQueueItem(nextIndex);
+      return;
+    }
+
     if (_player.hasNext) {
+      await _saveCurrentTrackPosition();
       await _player.seekToNext();
     }
   }
@@ -983,7 +1171,16 @@ class PocketPodAudioHandler extends BaseAudioHandler
       return;
     }
 
+    final previousIndex = _player.previousIndex;
+    if (previousIndex != null &&
+        previousIndex >= 0 &&
+        previousIndex < _tracks.length) {
+      await skipToQueueItem(previousIndex);
+      return;
+    }
+
     if (_player.hasPrevious) {
+      await _saveCurrentTrackPosition();
       await _player.seekToPrevious();
     } else {
       await seek(Duration.zero);
@@ -1024,6 +1221,8 @@ class PocketPodAudioHandler extends BaseAudioHandler
     await _playingSub?.cancel();
     await _currentIndexSub?.cancel();
     await _durationSub?.cancel();
+    await _positionSub?.cancel();
+    await _discontinuitySub?.cancel();
     await _processingStateSub?.cancel();
     await _sequenceStateSub?.cancel();
     await _becomingNoisySub?.cancel();
@@ -1039,6 +1238,67 @@ class PocketPodAudioHandler extends BaseAudioHandler
   // ---------------------------------------------------------------------------
   // Helpers
   // ---------------------------------------------------------------------------
+
+  Track? get _currentTrack {
+    final index = _player.currentIndex;
+    if (index == null || index < 0 || index >= _tracks.length) return null;
+    return _tracks[index];
+  }
+
+  Future<Duration> _resolveResumePosition(Track track) async {
+    if (!_rememberTrackPosition) {
+      return Duration.zero;
+    }
+
+    int savedMs;
+    final loader = _loadTrackPosition;
+    if (loader != null) {
+      try {
+        savedMs = await loader(track.id);
+      } catch (_) {
+        savedMs = track.lastPositionMs;
+      }
+    } else {
+      savedMs = track.lastPositionMs;
+    }
+
+    if (savedMs <= 0) {
+      return Duration.zero;
+    }
+    if (track.durationMs > 0 &&
+        savedMs >= track.durationMs - _resumeEndMarginMs) {
+      return Duration.zero;
+    }
+    return Duration(milliseconds: savedMs);
+  }
+
+  Future<void> _saveCurrentTrackPosition() async {
+    if (_disposed || !_rememberTrackPosition) return;
+    final track = _currentTrack;
+    if (track == null) return;
+    final positionMs = _player.processingState == ProcessingState.completed
+        ? 0
+        : _player.position.inMilliseconds;
+    await _saveTrackPosition(track.id, positionMs);
+  }
+
+  Future<void> _saveTrackPosition(
+    String trackId,
+    int positionMs, {
+    bool force = false,
+  }) async {
+    if (_disposed) return;
+    if (!force && !_rememberTrackPosition) return;
+    final callback = _onSaveTrackPosition;
+    if (callback == null) return;
+    final safeMs = positionMs < 0 ? 0 : positionMs;
+    _lastPeriodicSaveAt = _clock();
+    try {
+      await callback(trackId, safeMs);
+    } catch (_) {
+      // Never allow persistence errors to interrupt audio playback.
+    }
+  }
 
   Duration _clampPosition(Duration position) {
     if (position < Duration.zero) return Duration.zero;

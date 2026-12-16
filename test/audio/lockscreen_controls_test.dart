@@ -20,7 +20,11 @@ void main() {
         expect(controls[0].androidIcon, 'drawable/ic_pp_skip_previous');
         expect(controls[0].label, 'Previous');
 
-        expect(controls[1].action, MediaAction.rewind);
+        expect(controls[1].action, MediaAction.custom);
+        expect(
+          controls[1].customAction?.name,
+          PocketPodAudioHandler.customActionSeekBackward,
+        );
         expect(controls[1].androidIcon, 'drawable/ic_pp_replay_10');
         expect(controls[1].label, 'Seek back 10s');
 
@@ -28,7 +32,11 @@ void main() {
         expect(controls[2].androidIcon, 'drawable/ic_pp_pause');
         expect(controls[2].label, 'Pause');
 
-        expect(controls[3].action, MediaAction.fastForward);
+        expect(controls[3].action, MediaAction.custom);
+        expect(
+          controls[3].customAction?.name,
+          PocketPodAudioHandler.customActionSeekForward,
+        );
         expect(controls[3].androidIcon, 'drawable/ic_pp_forward_10');
         expect(controls[3].label, 'Seek forward 10s');
 
@@ -67,17 +75,21 @@ void main() {
 
         expect(controls, hasLength(5));
         expect(controls[0].action, MediaAction.skipToPrevious);
-        expect(controls[1].action, MediaAction.rewind);
+        expect(controls[0].androidIcon, 'drawable/ic_pp_skip_previous');
+        expect(controls[1].action, MediaAction.custom);
+        expect(controls[1].customAction?.name, 'seek_backward');
         expect(controls[1].androidIcon, 'drawable/ic_pp_replay_$step');
         expect(controls[1].label, 'Seek back ${step}s');
 
         expect(controls[2].action, MediaAction.pause);
 
-        expect(controls[3].action, MediaAction.fastForward);
+        expect(controls[3].action, MediaAction.custom);
+        expect(controls[3].customAction?.name, 'seek_forward');
         expect(controls[3].androidIcon, 'drawable/ic_pp_forward_$step');
         expect(controls[3].label, 'Seek forward ${step}s');
 
         expect(controls[4].action, MediaAction.skipToNext);
+        expect(controls[4].androidIcon, 'drawable/ic_pp_skip_next');
       }
     });
 
@@ -89,8 +101,12 @@ void main() {
           seekStepSeconds: invalidStep,
         );
 
+        expect(controls[1].action, MediaAction.custom);
+        expect(controls[1].customAction?.name, 'seek_backward');
         expect(controls[1].androidIcon, 'drawable/ic_pp_replay_10');
         expect(controls[1].label, 'Seek back 10s');
+        expect(controls[3].action, MediaAction.custom);
+        expect(controls[3].customAction?.name, 'seek_forward');
         expect(controls[3].androidIcon, 'drawable/ic_pp_forward_10');
         expect(controls[3].label, 'Seek forward 10s');
       }

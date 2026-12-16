@@ -29,6 +29,7 @@ class Track {
     required this.dateAddedMs,
     this.folderId,
     this.isDemo = false,
+    this.lastPositionMs = 0,
   });
 
   final String id;
@@ -54,6 +55,7 @@ class Track {
   final int dateAddedMs;
   final String? folderId;
   final bool isDemo;
+  final int lastPositionMs;
 
   Duration get duration => Duration(milliseconds: durationMs);
 
@@ -116,6 +118,7 @@ class Track {
     int? dateAddedMs,
     Object? folderId = _unset,
     bool? isDemo,
+    int? lastPositionMs,
   }) {
     return Track(
       id: id ?? this.id,
@@ -164,6 +167,7 @@ class Track {
       folderId:
           identical(folderId, _unset) ? this.folderId : folderId as String?,
       isDemo: isDemo ?? this.isDemo,
+      lastPositionMs: lastPositionMs ?? this.lastPositionMs,
     );
   }
 
@@ -193,7 +197,8 @@ class Track {
         other.playCount == playCount &&
         other.dateAddedMs == dateAddedMs &&
         other.folderId == folderId &&
-        other.isDemo == isDemo;
+        other.isDemo == isDemo &&
+        other.lastPositionMs == lastPositionMs;
   }
 
   @override
@@ -221,6 +226,7 @@ class Track {
         dateAddedMs,
         folderId,
         isDemo,
+        lastPositionMs,
       ]);
 
   @override

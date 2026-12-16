@@ -38,11 +38,15 @@ void configureMobileViewport(WidgetTester tester) {
 }
 
 /// Pumps frames while letting real isolate-backed `sqflite_common_ffi` queries
-/// complete outside `FakeAsync`, then settles animations.
+/// complete outside `FakeAsync`, then settles animations unless [settle] is
+/// false (use `settle: false` on screens with continuous repeating animations
+/// such as `VinylTurntableArtwork` or overflowing `MarqueeText`).
 Future<void> pumpWithSql(
   WidgetTester tester, {
   int maxRetries = 20,
   Duration stepDelay = const Duration(milliseconds: 40),
+  bool settle = true,
+  Duration fallbackPump = const Duration(milliseconds: 250),
 }) async {
   for (var i = 0; i < maxRetries; i++) {
     await tester.runAsync(() => Future<void>.delayed(stepDelay));
@@ -53,7 +57,11 @@ Future<void> pumpWithSql(
       break;
     }
   }
-  await tester.pumpAndSettle();
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump(fallbackPump);
+  }
 }
 
 /// Pumps frames until [finder] matches at least one widget (or throws if not
@@ -63,16 +71,26 @@ Future<void> pumpUntilFound(
   Finder finder, {
   int maxRetries = 25,
   Duration stepDelay = const Duration(milliseconds: 40),
+  bool settle = true,
+  Duration fallbackPump = const Duration(milliseconds: 250),
 }) async {
   for (var i = 0; i < maxRetries; i++) {
     await tester.runAsync(() => Future<void>.delayed(stepDelay));
     await tester.pump();
     if (finder.evaluate().isNotEmpty) {
-      await tester.pumpAndSettle();
+      if (settle) {
+        await tester.pumpAndSettle();
+      } else {
+        await tester.pump(fallbackPump);
+      }
       return;
     }
   }
-  await tester.pumpAndSettle();
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump(fallbackPump);
+  }
 }
 
 /// Self-contained in-memory PocketPod dependency harness for widget tests.

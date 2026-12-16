@@ -9,17 +9,27 @@ import 'replay_gain_calculator.dart';
 /// Flutter widget tests and audio engine unit tests.
 class FakeAudioController implements AudioController {
   static const Duration _previousTrackRestartThreshold = Duration(seconds: 3);
+  static const Duration _periodicSaveInterval = Duration(seconds: 3);
+  static const int _resumeEndMarginMs = 2000;
 
   FakeAudioController({
     this._onTrackPlayed,
     this._onEqualizerChanged,
+    this._onSaveTrackPosition,
+    this._loadTrackPosition,
     this._playCountThreshold = const Duration(seconds: 5),
+    DateTime Function()? clock,
     math.Random? random,
-  }) : _random = random ?? math.Random(42);
+  })  : _clock = clock ?? DateTime.now,
+        _random = random ?? math.Random(42);
 
   final FutureOr<void> Function(Track track)? _onTrackPlayed;
   final FutureOr<void> Function(EqualizerState state)? _onEqualizerChanged;
+  final Future<void> Function(String trackId, int positionMs)?
+      _onSaveTrackPosition;
+  final Future<int> Function(String trackId)? _loadTrackPosition;
   final Duration _playCountThreshold;
+  final DateTime Function() _clock;
   final math.Random _random;
 
   final StreamController<PlaybackStateSnapshot> _playbackController =
@@ -36,8 +46,10 @@ class FakeAudioController implements AudioController {
   int _seekStepSeconds = 10;
   bool _gaplessPlayback = true;
   bool _replayGainEnabled = true;
+  bool _rememberTrackPosition = true;
   bool _initialized = false;
   bool _disposed = false;
+  DateTime? _lastPeriodicSaveAt;
 
   int _activePlaySessionId = 0;
   int _countedPlaySessionId = -1;
@@ -50,6 +62,9 @@ class FakeAudioController implements AudioController {
 
   /// Current ReplayGain (Sound Check) enabled flag.
   bool get replayGainEnabled => _replayGainEnabled;
+
+  /// Whether per-track playback position resume is enabled.
+  bool get rememberTrackPosition => _rememberTrackPosition;
 
   /// Whether [initialize] has been called.
   bool get isInitialized => _initialized;
@@ -101,26 +116,34 @@ class FakeAudioController implements AudioController {
   }) async {
     if (_disposed) return;
 
+    await _saveCurrentTrackPosition();
+
     if (tracks.isEmpty) {
-      await clearQueue();
+      await _clearQueueInternal(saveCurrentPosition: false);
       return;
     }
 
     final clampedIndex = initialIndex.clamp(0, tracks.length - 1);
+    final activeTrack = tracks[clampedIndex];
+    final resumePosition = await _resolveResumePosition(activeTrack);
+    if (_disposed) return;
+
+    final clampedResume = _clampPosition(resumePosition, activeTrack.duration);
+
     _queue
       ..clear()
       ..addAll(tracks);
     _rebuildShuffleOrder(anchorIndex: clampedIndex);
     _resetPlayCountSession();
+    _lastPeriodicSaveAt = _clock();
 
-    final activeTrack = _queue[clampedIndex];
     _emitPlayback(
       _currentState.copyWith(
         currentTrack: activeTrack,
         queue: List<Track>.unmodifiable(_queue),
         currentIndex: clampedIndex,
         isPlaying: autoPlay,
-        position: Duration.zero,
+        position: clampedResume,
         bufferedPosition: activeTrack.duration,
         duration: activeTrack.duration,
         isLoading: false,
@@ -134,6 +157,7 @@ class FakeAudioController implements AudioController {
     if (_currentState.currentIndex < 0) {
       await skipToIndex(0);
     }
+    _lastPeriodicSaveAt = _clock();
     _emitPlayback(_currentState.copyWith(isPlaying: true));
     _maybeRecordTrackPlay(_currentState.position);
   }
@@ -142,6 +166,7 @@ class FakeAudioController implements AudioController {
   Future<void> pause() async {
     if (_disposed) return;
     _emitPlayback(_currentState.copyWith(isPlaying: false));
+    await _saveCurrentTrackPosition();
   }
 
   @override
@@ -156,6 +181,8 @@ class FakeAudioController implements AudioController {
   @override
   Future<void> stop() async {
     if (_disposed) return;
+    await _saveCurrentTrackPosition();
+    _lastPeriodicSaveAt = null;
     _emitPlayback(
       _currentState.copyWith(
         isPlaying: false,
@@ -169,6 +196,7 @@ class FakeAudioController implements AudioController {
     if (_disposed || !_currentState.hasTrack) return;
     final clamped = _clampPosition(position, _currentState.duration);
     _emitPlayback(_currentState.copyWith(position: clamped));
+    await _saveCurrentTrackPosition();
     _maybeRecordTrackPlay(clamped);
   }
 
@@ -363,7 +391,15 @@ class FakeAudioController implements AudioController {
 
   @override
   Future<void> clearQueue() async {
+    await _clearQueueInternal(saveCurrentPosition: true);
+  }
+
+  Future<void> _clearQueueInternal({required bool saveCurrentPosition}) async {
     if (_disposed) return;
+    if (saveCurrentPosition) {
+      await _saveCurrentTrackPosition();
+    }
+    _lastPeriodicSaveAt = null;
     _queue.clear();
     _shuffleOrder = <int>[];
     _resetPlayCountSession();
@@ -430,6 +466,7 @@ class FakeAudioController implements AudioController {
             : 10;
     _gaplessPlayback = settings.gaplessPlayback;
     _replayGainEnabled = settings.replayGainEnabled;
+    _rememberTrackPosition = settings.rememberTrackPosition;
 
     _updateEqualizer(
       enabled: settings.eqEnabled,
@@ -494,21 +531,41 @@ class FakeAudioController implements AudioController {
   // Test simulation helpers
   // ---------------------------------------------------------------------------
 
-  /// Advances playback position in tests and evaluates the play-count threshold.
+  /// Advances playback position in tests and evaluates the play-count threshold
+  /// plus the throttled ~3-second position persistence callback.
   void simulatePosition(Duration position) {
     if (_disposed || !_currentState.hasTrack) return;
     final clamped = _clampPosition(position, _currentState.duration);
     _emitPlayback(_currentState.copyWith(position: clamped));
     _maybeRecordTrackPlay(clamped);
+
+    if (_currentState.isPlaying && _rememberTrackPosition) {
+      final now = _clock();
+      if (_lastPeriodicSaveAt == null ||
+          now.difference(_lastPeriodicSaveAt!) >= _periodicSaveInterval) {
+        _lastPeriodicSaveAt = now;
+        final track = _currentState.currentTrack;
+        if (track != null) {
+          unawaited(_saveTrackPosition(track.id, clamped.inMilliseconds));
+        }
+      }
+    }
   }
 
-  /// Simulates the current track reaching its end, applying repeat/queue rules.
+  /// Simulates the current track reaching its end, resetting its saved
+  /// position to `0` and applying repeat/queue rules.
   Future<void> simulateTrackCompletion() async {
     if (_disposed || !_currentState.hasTrack) return;
+
+    final finishedTrack = _currentState.currentTrack;
+    if (finishedTrack != null) {
+      await _saveTrackPosition(finishedTrack.id, 0, force: true);
+    }
 
     switch (_currentState.repeatMode) {
       case PlaybackRepeatMode.one:
         _resetPlayCountSession();
+        _lastPeriodicSaveAt = _clock();
         _emitPlayback(
           _currentState.copyWith(position: Duration.zero, isPlaying: true),
         );
@@ -516,14 +573,31 @@ class FakeAudioController implements AudioController {
       case PlaybackRepeatMode.all:
         final nextIndex = _resolveNextIndex(allowWrap: true);
         if (nextIndex != null) {
-          await _jumpToIndex(nextIndex, preservePlaying: true);
+          if (nextIndex == _currentState.currentIndex) {
+            _resetPlayCountSession();
+            _lastPeriodicSaveAt = _clock();
+            _emitPlayback(
+              _currentState.copyWith(position: Duration.zero, isPlaying: true),
+            );
+          } else {
+            await _jumpToIndex(
+              nextIndex,
+              preservePlaying: true,
+              saveCurrentPosition: false,
+            );
+          }
         }
         return;
       case PlaybackRepeatMode.off:
         final nextIndex = _resolveNextIndex(allowWrap: false);
         if (nextIndex != null) {
-          await _jumpToIndex(nextIndex, preservePlaying: true);
+          await _jumpToIndex(
+            nextIndex,
+            preservePlaying: true,
+            saveCurrentPosition: false,
+          );
         } else {
+          _lastPeriodicSaveAt = null;
           _emitPlayback(
             _currentState.copyWith(isPlaying: false, position: Duration.zero),
           );
@@ -545,20 +619,82 @@ class FakeAudioController implements AudioController {
   Future<void> _jumpToIndex(
     int index, {
     required bool preservePlaying,
+    bool saveCurrentPosition = true,
   }) async {
     if (index < 0 || index >= _queue.length) return;
+    if (saveCurrentPosition) {
+      await _saveCurrentTrackPosition();
+    }
     _resetPlayCountSession();
     final track = _queue[index];
+    final resumePosition = await _resolveResumePosition(track);
+    if (_disposed || index >= _queue.length) return;
+
+    final clampedResume = _clampPosition(resumePosition, track.duration);
+    _lastPeriodicSaveAt = _clock();
+
     _emitPlayback(
       _currentState.copyWith(
         currentTrack: track,
         currentIndex: index,
-        position: Duration.zero,
+        position: clampedResume,
         bufferedPosition: track.duration,
         duration: track.duration,
         isPlaying: preservePlaying ? _currentState.isPlaying : false,
       ),
     );
+  }
+
+  Future<Duration> _resolveResumePosition(Track track) async {
+    if (!_rememberTrackPosition) {
+      return Duration.zero;
+    }
+
+    int savedMs;
+    final loader = _loadTrackPosition;
+    if (loader != null) {
+      try {
+        savedMs = await loader(track.id);
+      } catch (_) {
+        savedMs = track.lastPositionMs;
+      }
+    } else {
+      savedMs = track.lastPositionMs;
+    }
+
+    if (savedMs <= 0) {
+      return Duration.zero;
+    }
+    if (track.durationMs > 0 &&
+        savedMs >= track.durationMs - _resumeEndMarginMs) {
+      return Duration.zero;
+    }
+    return Duration(milliseconds: savedMs);
+  }
+
+  Future<void> _saveCurrentTrackPosition() async {
+    if (_disposed || !_rememberTrackPosition) return;
+    final track = _currentState.currentTrack;
+    if (track == null) return;
+    await _saveTrackPosition(track.id, _currentState.position.inMilliseconds);
+  }
+
+  Future<void> _saveTrackPosition(
+    String trackId,
+    int positionMs, {
+    bool force = false,
+  }) async {
+    if (_disposed) return;
+    if (!force && !_rememberTrackPosition) return;
+    final callback = _onSaveTrackPosition;
+    if (callback == null) return;
+    final safeMs = positionMs < 0 ? 0 : positionMs;
+    _lastPeriodicSaveAt = _clock();
+    try {
+      await callback(trackId, safeMs);
+    } catch (_) {
+      // Ignore callback exceptions in fake controller.
+    }
   }
 
   List<int> _effectiveIndices() {
