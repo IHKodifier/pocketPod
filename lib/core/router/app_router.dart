@@ -187,7 +187,7 @@ GoRouter createPocketPodRouter({
         ),
       ),
 
-      // Settings Hub & Watched Folders (with persistent Mini-Player when active)
+      // Settings Hub, Watched Folders & About (with persistent Mini-Player when active)
       GoRoute(
         path: '/settings',
         parentNavigatorKey: rootNavigatorKey,
@@ -200,6 +200,13 @@ GoRouter createPocketPodRouter({
             parentNavigatorKey: rootNavigatorKey,
             builder: (context, state) => const _PocketPodMiniPlayerShell(
               child: WatchedFoldersScreen(),
+            ),
+          ),
+          GoRoute(
+            path: 'about',
+            parentNavigatorKey: rootNavigatorKey,
+            builder: (context, state) => const _PocketPodMiniPlayerShell(
+              child: AboutScreen(),
             ),
           ),
         ],

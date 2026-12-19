@@ -4,6 +4,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:pocket_pod/core/models/models.dart';
+import 'package:pocket_pod/core/services/platform_bridge.dart';
 import 'package:pocket_pod/data/audio/fake_audio_controller.dart';
 import 'package:pocket_pod/data/audio/just_audio_controller.dart';
 import 'package:pocket_pod/data/audio/pocket_pod_audio_handler.dart';
@@ -652,6 +653,88 @@ void main() {
         await controller.setQueueAndPlay(tracks, initialIndex: 1);
         expect(stubPlayer.lastInitialPositionPassed, Duration.zero);
         expect(stubPlayer.position, Duration.zero);
+      },
+    );
+
+    test(
+      'triggers native background haptics for lock screen widget actions and suppresses double haptics for in-app calls',
+      () async {
+        final triggeredHaptics = <HapticIntensity>[];
+        PocketPodPlatformBridge.debugBackgroundHapticHandler = (
+          intensity,
+        ) async {
+          triggeredHaptics.add(intensity);
+          return true;
+        };
+        addTearDown(() {
+          PocketPodPlatformBridge.debugBackgroundHapticHandler = null;
+        });
+
+        await controller.applySettings(
+          const AppSettings(
+            hapticFeedbackEnabled: true,
+            hapticIntensity: HapticIntensity.high,
+            seekStepSeconds: 10,
+          ),
+        );
+        await controller.setQueueAndPlay(tracks, initialIndex: 0);
+        // setQueueAndPlay autoPlay must not trigger a lock-screen haptic.
+        expect(triggeredHaptics, isEmpty);
+
+        // In-app transport calls via JustAudioController must NOT trigger
+        // background lock-screen haptics (in-app buttons fire their own).
+        await controller.pause();
+        await controller.play();
+        await controller.seekForward();
+        await controller.seekBackward();
+        await controller.skipToNext();
+        await controller.skipToPrevious();
+        expect(triggeredHaptics, isEmpty);
+
+        // Direct MediaSession / lock screen widget calls on PocketPodAudioHandler
+        // MUST trigger native background haptics with configured intensity.
+        await handler.pause();
+        await handler.play();
+        await handler.customAction('seek_forward');
+        await handler.customAction('seek_backward');
+        await handler.skipToNext();
+        await handler.skipToPrevious();
+
+        expect(triggeredHaptics, const <HapticIntensity>[
+          HapticIntensity.high,
+          HapticIntensity.high,
+          HapticIntensity.high,
+          HapticIntensity.high,
+          HapticIntensity.high,
+          HapticIntensity.high,
+        ]);
+
+        // Switching intensity to Low immediately updates subsequent lock-screen haptics.
+        triggeredHaptics.clear();
+        await controller.applySettings(
+          const AppSettings(
+            hapticFeedbackEnabled: true,
+            hapticIntensity: HapticIntensity.low,
+          ),
+        );
+        await handler.customAction('seek_forward');
+        expect(triggeredHaptics, const <HapticIntensity>[HapticIntensity.low]);
+
+        // Turning haptics OFF suppresses all lock-screen haptics (zero calls).
+        triggeredHaptics.clear();
+        await controller.applySettings(
+          const AppSettings(
+            hapticFeedbackEnabled: false,
+            hapticIntensity: HapticIntensity.high,
+          ),
+        );
+        await handler.pause();
+        await handler.play();
+        await handler.customAction('seek_forward');
+        await handler.customAction('seek_backward');
+        await handler.skipToNext();
+        await handler.skipToPrevious();
+        expect(triggeredHaptics, isEmpty);
       },
     );
   });

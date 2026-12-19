@@ -172,12 +172,17 @@ class PocketPodTopBar extends StatelessWidget {
                           title!,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: PocketPodTypography.captionMeta(
-                            color: colors.textPrimary,
-                            weight: FontWeight.w600,
-                            letterSpacing: 0.2,
-                            tabular: true,
-                          ),
+                          style: subtitle == null
+                              ? PocketPodTypography.cardTitleLarge(
+                                  color: colors.textPrimary,
+                                  weight: FontWeight.w700,
+                                ).copyWith(letterSpacing: -0.2)
+                              : PocketPodTypography.captionMeta(
+                                  color: colors.textPrimary,
+                                  weight: FontWeight.w600,
+                                  letterSpacing: 0.2,
+                                  tabular: true,
+                                ),
                         ),
                       if (subtitle != null) ...[
                         const SizedBox(height: 1),

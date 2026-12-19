@@ -346,7 +346,7 @@ class JustAudioController implements AudioController {
   Future<void> play() async {
     final handler = await _requireHandler();
     if (handler == null) return;
-    await handler.play();
+    await handler.runWithoutExternalHaptic(handler.play);
     _syncAndEmitSnapshot();
   }
 
@@ -354,7 +354,7 @@ class JustAudioController implements AudioController {
   Future<void> pause() async {
     final handler = await _requireHandler();
     if (handler == null) return;
-    await handler.pause();
+    await handler.runWithoutExternalHaptic(handler.pause);
     _syncAndEmitSnapshot();
   }
 
@@ -387,7 +387,7 @@ class JustAudioController implements AudioController {
   Future<void> seekForward() async {
     final handler = await _requireHandler();
     if (handler == null) return;
-    await handler.fastForward();
+    await handler.runWithoutExternalHaptic(handler.fastForward);
     _syncAndEmitSnapshot();
   }
 
@@ -395,7 +395,7 @@ class JustAudioController implements AudioController {
   Future<void> seekBackward() async {
     final handler = await _requireHandler();
     if (handler == null) return;
-    await handler.rewind();
+    await handler.runWithoutExternalHaptic(handler.rewind);
     _syncAndEmitSnapshot();
   }
 
@@ -403,7 +403,7 @@ class JustAudioController implements AudioController {
   Future<void> skipToNext() async {
     final handler = await _requireHandler();
     if (handler == null) return;
-    await handler.skipToNext();
+    await handler.runWithoutExternalHaptic(handler.skipToNext);
     _syncAndEmitSnapshot();
   }
 
@@ -411,7 +411,7 @@ class JustAudioController implements AudioController {
   Future<void> skipToPrevious() async {
     final handler = await _requireHandler();
     if (handler == null) return;
-    await handler.skipToPrevious();
+    await handler.runWithoutExternalHaptic(handler.skipToPrevious);
     _syncAndEmitSnapshot();
   }
 

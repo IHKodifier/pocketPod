@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../../core/models/models.dart';
+import '../../core/services/platform_bridge.dart';
 import 'replay_gain_calculator.dart';
 
 /// Callback notified whenever the user modifies equalizer settings via direct
@@ -104,6 +105,9 @@ class PocketPodAudioHandler extends BaseAudioHandler
   bool _gaplessPlayback = true;
   bool _rememberTrackPosition = true;
   int _seekStepSeconds = 10;
+  bool _hapticFeedbackEnabled = true;
+  HapticIntensity _hapticIntensity = HapticIntensity.mid;
+  int _suppressExternalHapticDepth = 0;
   String _outputDeviceLabel = 'Phone Speaker';
   DateTime? _lastPeriodicSaveAt;
 
@@ -139,6 +143,39 @@ class PocketPodAudioHandler extends BaseAudioHandler
 
   /// Configured seek step interval in seconds (`5`, `10`, `15`, or `30`).
   int get seekStepSeconds => _seekStepSeconds;
+
+  /// Whether lock-screen / notification media button haptics are enabled.
+  bool get hapticFeedbackEnabled => _hapticFeedbackEnabled;
+
+  /// Configured haptic intensity for lock-screen / notification media controls.
+  HapticIntensity get hapticIntensity => _hapticIntensity;
+
+  /// Executes [action] without firing external/lock-screen haptic feedback
+  /// (used for in-app Flutter button taps that already fire their own haptic,
+  /// and internal audio-session interruption events).
+  Future<T> runWithoutExternalHaptic<T>(Future<T> Function() action) async {
+    _suppressExternalHapticDepth++;
+    try {
+      return await action();
+    } finally {
+      _suppressExternalHapticDepth--;
+    }
+  }
+
+  bool get _canTriggerExternalHaptic =>
+      !_disposed &&
+      _hapticFeedbackEnabled &&
+      _suppressExternalHapticDepth == 0;
+
+  void _fireExternalMediaHaptic() {
+    if (_disposed || !_hapticFeedbackEnabled) return;
+    unawaited(
+      PocketPodPlatformBridge.triggerBackgroundHaptic(
+        enabled: _hapticFeedbackEnabled,
+        intensity: _hapticIntensity,
+      ),
+    );
+  }
 
   /// Attaches or updates per-track position persistence callbacks on an
   /// existing handler instance.
@@ -191,7 +228,7 @@ class PocketPodAudioHandler extends BaseAudioHandler
 
       _becomingNoisySub = session.becomingNoisyEventStream.listen((_) {
         if (!_disposed && _player.playing) {
-          unawaited(pause());
+          unawaited(runWithoutExternalHaptic(pause));
         }
       });
 
@@ -225,13 +262,13 @@ class PocketPodAudioHandler extends BaseAudioHandler
         case AudioInterruptionType.pause:
           if (_player.playing) {
             _resumeAfterInterruption = true;
-            unawaited(pause());
+            unawaited(runWithoutExternalHaptic(pause));
           }
           break;
         case AudioInterruptionType.unknown:
           _resumeAfterInterruption = false;
           if (_player.playing) {
-            unawaited(pause());
+            unawaited(runWithoutExternalHaptic(pause));
           }
           break;
       }
@@ -244,7 +281,7 @@ class PocketPodAudioHandler extends BaseAudioHandler
         case AudioInterruptionType.pause:
           if (_resumeAfterInterruption) {
             _resumeAfterInterruption = false;
-            unawaited(play());
+            unawaited(runWithoutExternalHaptic(play));
           }
           break;
         case AudioInterruptionType.unknown:
@@ -696,7 +733,7 @@ class PocketPodAudioHandler extends BaseAudioHandler
     _notifyStateChanged();
 
     if (autoPlay) {
-      await play();
+      await runWithoutExternalHaptic(play);
     }
   }
 
@@ -871,6 +908,8 @@ class PocketPodAudioHandler extends BaseAudioHandler
     _gaplessPlayback = settings.gaplessPlayback;
     _replayGainEnabled = settings.replayGainEnabled;
     _rememberTrackPosition = settings.rememberTrackPosition;
+    _hapticFeedbackEnabled = settings.hapticFeedbackEnabled;
+    _hapticIntensity = settings.hapticIntensity;
 
     await _applyEffectiveVolume();
     await _updateEqualizerInternal(
@@ -1024,6 +1063,7 @@ class PocketPodAudioHandler extends BaseAudioHandler
   @override
   Future<void> play() async {
     if (_disposed || _tracks.isEmpty) return;
+    final shouldHaptic = _canTriggerExternalHaptic;
     _resumeAfterInterruption = false;
     try {
       final session = await AudioSession.instance;
@@ -1036,11 +1076,19 @@ class PocketPodAudioHandler extends BaseAudioHandler
     // just_audio's play() Future does not complete until playback pauses/ends,
     // so launch it unawaited after activating session and applying ReplayGain.
     unawaited(_player.play().catchError((Object _) {}));
+    if (shouldHaptic) {
+      _fireExternalMediaHaptic();
+    }
   }
 
   @override
   Future<void> pause() async {
     if (_disposed) return;
+    final shouldHaptic = _canTriggerExternalHaptic;
+    if (shouldHaptic) {
+      // Fire before pausing so Android 13+ foreground service is still active.
+      _fireExternalMediaHaptic();
+    }
     await _player.pause();
     await _saveCurrentTrackPosition();
   }
@@ -1075,6 +1123,9 @@ class PocketPodAudioHandler extends BaseAudioHandler
   @override
   Future<void> fastForward() async {
     if (_disposed || _tracks.isEmpty) return;
+    if (_canTriggerExternalHaptic) {
+      _fireExternalMediaHaptic();
+    }
     final step = Duration(seconds: _seekStepSeconds);
     await seek(_player.position + step);
   }
@@ -1082,6 +1133,9 @@ class PocketPodAudioHandler extends BaseAudioHandler
   @override
   Future<void> rewind() async {
     if (_disposed || _tracks.isEmpty) return;
+    if (_canTriggerExternalHaptic) {
+      _fireExternalMediaHaptic();
+    }
     final step = Duration(seconds: _seekStepSeconds);
     await seek(_player.position - step);
   }
@@ -1131,6 +1185,9 @@ class PocketPodAudioHandler extends BaseAudioHandler
   @override
   Future<void> skipToNext() async {
     if (_disposed || _tracks.isEmpty) return;
+    if (_canTriggerExternalHaptic) {
+      _fireExternalMediaHaptic();
+    }
 
     if (_player.loopMode == LoopMode.one) {
       final target = _computeManualNextIndex();
@@ -1155,6 +1212,9 @@ class PocketPodAudioHandler extends BaseAudioHandler
   @override
   Future<void> skipToPrevious() async {
     if (_disposed || _tracks.isEmpty) return;
+    if (_canTriggerExternalHaptic) {
+      _fireExternalMediaHaptic();
+    }
 
     if (_player.position > _previousTrackRestartThreshold) {
       await seek(Duration.zero);

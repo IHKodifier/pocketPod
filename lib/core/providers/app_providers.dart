@@ -156,11 +156,17 @@ class SettingsController extends Notifier<AppSettings> {
   }
 
   Future<void> setHapticFeedbackEnabled(bool enabled) async {
-    await _mutate((s) => s.copyWith(hapticFeedbackEnabled: enabled));
+    final updated = await _mutate(
+      (s) => s.copyWith(hapticFeedbackEnabled: enabled),
+    );
+    await _syncAudioSettings(updated);
   }
 
   Future<void> setHapticIntensity(HapticIntensity intensity) async {
-    await _mutate((s) => s.copyWith(hapticIntensity: intensity));
+    final updated = await _mutate(
+      (s) => s.copyWith(hapticIntensity: intensity),
+    );
+    await _syncAudioSettings(updated);
   }
 
   Future<void> setEqEnabled(bool enabled) async {
