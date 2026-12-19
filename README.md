@@ -17,8 +17,8 @@ A **100% local-first, offline Hi-Res music player** engineered with Flutter, Riv
 </p>
 
 <p>
-  <a href="https://github.com/IHKodifier/pocketPod/releases/download/V1.2.0/app-arm64-v8a-release.apk">
-    <img src="https://img.shields.io/badge/Download%20APK-V1.2.0%20(arm64--v8a)-015DE6?style=for-the-badge&logo=android&logoColor=white" alt="Download PocketPod V1.2.0 APK" />
+  <a href="https://github.com/IHKodifier/pocketPod/releases/download/v1.2.0/app-arm64-v8a-release.apk">
+    <img src="https://img.shields.io/badge/Download%20APK-v1.2.0%20(arm64--v8a)-015DE6?style=for-the-badge&logo=android&logoColor=white" alt="Download PocketPod v1.2.0 APK" />
   </a>
 </p>
 
@@ -245,19 +245,19 @@ pocket_pod/
 
 ## Download & Install
 
-Grab the latest pre-built Android APK directly from the [**V1.2.0 GitHub Release**](https://github.com/IHKodifier/pocketPod/releases/tag/V1.2.0) — no Play Store account required.
+Grab the latest pre-built Android APK directly from the [**v1.2.0 GitHub Release**](https://github.com/IHKodifier/pocketPod/releases/tag/v1.2.0) — no Play Store account required.
 
 <p align="center">
-  <a href="https://github.com/IHKodifier/pocketPod/releases/download/V1.2.0/app-arm64-v8a-release.apk">
-    <img src="https://img.shields.io/badge/Download%20APK%20(arm64--v8a)-V1.2.0%20·%2023.2%20MB-058CF5?style=for-the-badge&logo=android&logoColor=white" alt="Download PocketPod V1.2.0 arm64-v8a APK" />
+  <a href="https://github.com/IHKodifier/pocketPod/releases/download/v1.2.0/app-arm64-v8a-release.apk">
+    <img src="https://img.shields.io/badge/Download%20APK%20(arm64--v8a)-v1.2.0%20·%2023.2%20MB-058CF5?style=for-the-badge&logo=android&logoColor=white" alt="Download PocketPod v1.2.0 arm64-v8a APK" />
   </a>
 </p>
 
 | Build | Architecture | Size | Best For |
 | :--- | :--- | :--- | :--- |
-| [**`app-arm64-v8a-release.apk`**](https://github.com/IHKodifier/pocketPod/releases/download/V1.2.0/app-arm64-v8a-release.apk) | 64-bit ARM (`arm64-v8a`) | 23.2 MB | **Recommended** — most modern Android phones |
-| [**`app-armeabi-v7a-release.apk`**](https://github.com/IHKodifier/pocketPod/releases/download/V1.2.0/app-armeabi-v7a-release.apk) | 32-bit ARM (`armeabi-v7a`) | 20.9 MB | Older 32-bit Android devices |
-| [**`app-x86_64-release.apk`**](https://github.com/IHKodifier/pocketPod/releases/download/V1.2.0/app-x86_64-release.apk) | 64-bit x86 (`x86_64`) | 24.6 MB | Android emulators & x86_64 devices |
+| [**`app-arm64-v8a-release.apk`**](https://github.com/IHKodifier/pocketPod/releases/download/v1.2.0/app-arm64-v8a-release.apk) | 64-bit ARM (`arm64-v8a`) | 23.2 MB | **Recommended** — most modern Android phones |
+| [**`app-armeabi-v7a-release.apk`**](https://github.com/IHKodifier/pocketPod/releases/download/v1.2.0/app-armeabi-v7a-release.apk) | 32-bit ARM (`armeabi-v7a`) | 20.9 MB | Older 32-bit Android devices |
+| [**`app-x86_64-release.apk`**](https://github.com/IHKodifier/pocketPod/releases/download/v1.2.0/app-x86_64-release.apk) | 64-bit x86 (`x86_64`) | 24.6 MB | Android emulators & x86_64 devices |
 
 1. Tap the matching `.apk` above (R8-shrunk release build, Android 7.0+ / API 24+) — or browse [all releases](https://github.com/IHKodifier/pocketPod/releases).
 2. On your phone, allow **Install unknown apps** for your browser or file manager if prompted.
