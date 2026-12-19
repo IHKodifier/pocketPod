@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/app_info.dart';
 import '../../core/models/models.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/theme/theme.dart';
@@ -199,7 +200,7 @@ class _SettingsHubScreenState extends ConsumerState<SettingsHubScreen> {
         showNowPlaying: true,
         onNowPlayingTap: () => _pushRoute(context, '/now-playing'),
         title: 'Settings',
-        trailingTitleText: 'PocketPod · v1.0',
+        trailingTitleText: PocketPodAppInfo.headerVersionLabel,
       ),
       body: ListView(
         padding: EdgeInsets.fromLTRB(
@@ -511,6 +512,37 @@ class _SettingsHubScreenState extends ConsumerState<SettingsHubScreen> {
                       ],
                     ),
                   ),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: PocketPodSpacing.space14),
+
+          // Section 4 — About
+          const SectionLabel(title: 'About'),
+          PocketPodGroupedCard(
+            children: [
+              _SettingsRow(
+                icon: Icons.info_outline_rounded,
+                iconGradient: PocketPodSwatches.appleBlue,
+                title: 'About PocketPod',
+                subtitle: 'Author, source code, privacy & GPL v3.0',
+                onTap: () => _pushRoute(context, '/settings/about'),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const _SettingsPillBadge(
+                      label: PocketPodAppInfo.versionTag,
+                      accent: true,
+                    ),
+                    const SizedBox(width: PocketPodSpacing.space6),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 20,
+                      color: colors.textSecondary,
+                    ),
+                  ],
                 ),
               ),
             ],

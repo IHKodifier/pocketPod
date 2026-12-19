@@ -306,7 +306,7 @@ void main() {
       );
 
       testWidgets(
-        '12. SettingsHubScreen (/settings) matches PocketPod v1.0 compliance',
+        '12. SettingsHubScreen (/settings) matches PocketPod v1.3.0 compliance',
         (tester) async {
           await verifyScreen(
             tester: tester,
@@ -314,7 +314,7 @@ void main() {
             screenType: SettingsHubScreen,
             assertions: (tester) async {
               expect(find.text('Settings'), findsOneWidget);
-              expect(find.text('PocketPod · v1.0'), findsOneWidget);
+              expect(find.text('PocketPod · v1.3.0'), findsOneWidget);
               expect(find.text('Watched Folders'), findsOneWidget);
               expect(find.text('Demo Library'), findsOneWidget);
               expect(find.text('Equalizer (EQ)'), findsOneWidget);
@@ -336,6 +336,7 @@ void main() {
               expect(find.text('Theme Mode'), findsOneWidget);
               expect(find.text('Light'), findsOneWidget);
               expect(find.text('System'), findsOneWidget);
+              expect(find.text('About PocketPod'), findsOneWidget);
               expect(
                 find.text('100% Local · No Account Required'),
                 findsOneWidget,

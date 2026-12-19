@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/models/models.dart';
 import '../../core/providers/app_providers.dart';
+import '../../core/services/external_audio_service.dart';
 import '../../core/theme/theme.dart';
 import '../../core/widgets/widgets.dart';
 
@@ -64,6 +65,16 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
           initialIndex: 0,
           autoPlay: true,
         );
+  }
+
+  Future<void> _shareTrack(Track track) async {
+    final shared = await ExternalAudioService.shareTrack(track);
+    if (!mounted || shared) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Unable to share this track file.'),
+      ),
+    );
   }
 
   Future<void> _addTrackToPlaylist({
@@ -339,6 +350,15 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
                       onTap: () {
                         Navigator.of(sheetContext).pop();
                         _showAddToPlaylistSheet(track);
+                      },
+                    ),
+                    _SheetActionRow(
+                      icon: Icons.share_rounded,
+                      title: 'Share Track',
+                      subtitle: track.formatLabel.toUpperCase(),
+                      onTap: () {
+                        Navigator.of(sheetContext).pop();
+                        _shareTrack(track);
                       },
                     ),
                     _SheetActionRow(
@@ -672,11 +692,12 @@ class _NowPlayingScreenState extends ConsumerState<NowPlayingScreen> {
 
               if (isCompactHeight) const SizedBox(height: 14),
 
-              // 5. Volume Slider + Output Device Pill (with subtle EQ & Add-to-Playlist icons)
+              // 5. Volume Slider + Output Device Pill (with subtle EQ, Add-to-Playlist & Share icons)
               _NowPlayingVolumeSection(
                 onOpenAudioOutputSheet: _showAudioOutputSheet,
                 onOpenEqualizer: () => context.push('/equalizer'),
                 onAddToPlaylist: () => _showAddToPlaylistSheet(track),
+                onShareTrack: () => _shareTrack(track),
               ),
             ],
           ),
@@ -1028,11 +1049,13 @@ class _NowPlayingVolumeSection extends ConsumerStatefulWidget {
     required this.onOpenAudioOutputSheet,
     required this.onOpenEqualizer,
     required this.onAddToPlaylist,
+    required this.onShareTrack,
   });
 
   final VoidCallback onOpenAudioOutputSheet;
   final VoidCallback onOpenEqualizer;
   final VoidCallback onAddToPlaylist;
+  final VoidCallback onShareTrack;
 
   @override
   ConsumerState<_NowPlayingVolumeSection> createState() =>
@@ -1147,6 +1170,15 @@ class _NowPlayingVolumeSectionState
               immersive: true,
               tooltip: 'Add to Playlist',
               onTap: widget.onAddToPlaylist,
+            ),
+            const SizedBox(width: 8),
+            PocketPodChip.icon(
+              icon: Icons.share_rounded,
+              size: 30,
+              iconSize: 16,
+              immersive: true,
+              tooltip: 'Share Track',
+              onTap: widget.onShareTrack,
             ),
           ],
         ),

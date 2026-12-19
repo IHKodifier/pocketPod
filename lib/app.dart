@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/providers/app_providers.dart';
 import 'core/router/router.dart';
+import 'core/services/external_audio_service.dart';
+import 'core/services/platform_bridge.dart';
 import 'core/theme/theme.dart';
 
 /// Root application widget for PocketPod.
@@ -34,6 +38,41 @@ class _PocketPodAppState extends ConsumerState<PocketPodApp> {
   void initState() {
     super.initState();
     _initLocalRouterIfNeeded();
+    PocketPodPlatformBridge.setIncomingAudioFileHandler(
+      _handleIncomingAudioFile,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_checkInitialAudioIntent());
+    });
+  }
+
+  Future<void> _checkInitialAudioIntent() async {
+    final incoming = await PocketPodPlatformBridge.getInitialAudioIntent();
+    if (incoming == null || !mounted) return;
+    await _handleIncomingAudioFile(incoming);
+  }
+
+  Future<void> _handleIncomingAudioFile(IncomingAudioFile incoming) async {
+    if (!mounted) return;
+    try {
+      final track = await ExternalAudioService.buildTrackFromIncomingFile(
+        incoming,
+      );
+      if (!mounted) return;
+      final audio = ref.read(audioControllerProvider);
+      await audio.setQueueAndPlay(
+        [track],
+        initialIndex: 0,
+        autoPlay: true,
+      );
+      if (!mounted) return;
+      final router = widget.routerConfig ?? _localRouter ?? ref.read(appRouterProvider);
+      if (router is GoRouter) {
+        router.go('/now-playing');
+      }
+    } catch (error) {
+      debugPrint('PocketPod incoming audio error: $error');
+    }
   }
 
   @override
@@ -59,6 +98,7 @@ class _PocketPodAppState extends ConsumerState<PocketPodApp> {
 
   @override
   void dispose() {
+    PocketPodPlatformBridge.setIncomingAudioFileHandler(null);
     _localRouter?.dispose();
     super.dispose();
   }
